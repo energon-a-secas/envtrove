@@ -26,7 +26,7 @@ server with the values.
 - **History.** Every write is a version; `envtrove history` and `envtrove restore` undo mistakes.
 
 Status: early (0.x). Tested on Linux in CI against `convex-test`, the in-process Convex mock,
-with macOS and Windows runs in the CI matrix. The web dashboard is next.
+with macOS and Windows runs in the CI matrix.
 
 ## Install
 
@@ -106,6 +106,30 @@ What a repo needs is read in this order: `.env.schema` (Varlock decorators `@req
 `.env.example` / `.sample` / `.template` / `.dist`, then code references (reported as
 "undeclared"), then `netlify.toml`, compose files and GitHub Actions `secrets.*` references.
 
+## Dashboard
+
+A static page (`web/`, published to GitHub Pages by `.github/workflows/pages.yml`) that shows every
+machine's view, searches every `.env` the CLI has indexed, reveals, edits and restores values, and
+approves or revokes devices. It decrypts in the browser; the vault still sees only ciphertext.
+
+The browser is a device like any other: it makes its own keys (kept in this browser's
+IndexedDB, so anyone who can read the profile can copy them; see Clerk below), asks to enroll, and is approved with `envtrove approve <code>` or the recovery
+phrase. It locks after 10 minutes idle, or 2 minutes after the tab is hidden.
+
+Add Clerk as a second factor for browser devices, so a copied browser profile is useless
+without the sign-in, and a sign-in alone decrypts nothing:
+
+1. Create a Clerk application of its own (not one shared with other sites) and a JWT template
+   named `convex`.
+2. On the Convex deployment set `CLERK_JWT_ISSUER_DOMAIN` (the template's issuer),
+   `ENVTROVE_CLERK_SUBJECT` (your Clerk user id, `user_...`) and `ENVTROVE_WEB_ORIGIN` (the
+   dashboard's origin, for CORS).
+3. In the GitHub repository set the variables `ENVTROVE_VAULT_URL` and `ENVTROVE_CLERK_KEY`
+   (publishable key), then run the `dashboard` workflow.
+
+Command-line devices never need Clerk. Build locally with `npm run build:web` (output in
+`web/dist/`).
+
 ## Security model
 
 | Key | Where it lives | Protects |
@@ -148,11 +172,9 @@ and tests only.
 
 ## Roadmap
 
-1. Web dashboard (static, GitHub Pages) for the cross-machine view, history and devices. Sign-in
-   with Clerk as a second factor next to the browser's own device key.
-2. More sync targets: Convex deployment env, Cloudflare Workers secrets, Vercel.
-3. Read-only CI identities scoped to one project and environment.
-4. Encrypted offline cache, rotate-by dates, single binaries for Homebrew and Scoop.
+1. More sync targets: Convex deployment env, Cloudflare Workers secrets, Vercel.
+2. Read-only CI identities scoped to one project and environment.
+3. Encrypted offline cache, rotate-by dates, single binaries for Homebrew and Scoop.
 
 ## License
 

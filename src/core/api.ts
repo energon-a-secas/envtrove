@@ -16,18 +16,26 @@ export interface Signer {
 
 /** Talks to the Convex HTTP actions. Signs every request when it has a device identity. */
 export class Api {
-  constructor(public baseUrl: string, private signer?: Signer, private fetchImpl: Fetch = (u, i) => fetch(u, i)) {
+  constructor(
+    public baseUrl: string,
+    private signer?: Signer,
+    private fetchImpl: Fetch = (u, i) => fetch(u, i),
+    /** The dashboard's Clerk token, for browser devices. The CLI never sends one. */
+    private bearer?: () => Promise<string | null>,
+  ) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
   }
 
   withSigner(signer: Signer): Api {
-    return new Api(this.baseUrl, signer, this.fetchImpl);
+    return new Api(this.baseUrl, signer, this.fetchImpl, this.bearer);
   }
 
   async call<T = any>(method: "GET" | "POST", pathAndQuery: string, body?: unknown): Promise<T> {
     const text = body === undefined ? "" : JSON.stringify(body);
     const headers: Record<string, string> = {};
     if (text) headers["content-type"] = "application/json";
+    const token = this.bearer ? await this.bearer() : null;
+    if (token) headers.authorization = `Bearer ${token}`;
     if (this.signer) {
       const ts = String(Date.now());
       const nonce = randomNonce();

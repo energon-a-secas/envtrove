@@ -17,6 +17,8 @@ export default defineSchema({
     signPub: v.string(), // Ed25519, verifies request signatures
     boxPub: v.string(), // X25519, the account key is sealed to it
     status: v.union(v.literal("pending"), v.literal("active"), v.literal("revoked")),
+    // "browser" devices also need the owner's Clerk session on every request, when Clerk is configured.
+    kind: v.optional(v.union(v.literal("cli"), v.literal("browser"))),
     accountWrap: v.optional(v.string()), // sealed box of the account key, set on approval
     createdAt: v.number(),
     lastSeenAt: v.optional(v.number()),

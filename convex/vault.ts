@@ -73,7 +73,7 @@ export const bootstrap = internalMutation({
 });
 
 export const enroll = internalMutation({
-  args: { name: v.string(), signPub: v.string(), boxPub: v.string() },
+  args: { name: v.string(), signPub: v.string(), boxPub: v.string(), kind: v.union(v.literal("cli"), v.literal("browser")) },
   handler: async (ctx, a) => {
     if (!(await ctx.db.query("account").first())) throw new Error("vault not initialised");
     const dup = await ctx.db.query("devices").withIndex("by_signPub", (q) => q.eq("signPub", a.signPub)).first();
@@ -93,6 +93,7 @@ export const listDevices = internalQuery({
     (await ctx.db.query("devices").collect()).map((d) => ({
       id: d._id,
       name: d.name,
+      kind: d.kind ?? "cli",
       status: d.status,
       signPub: d.signPub,
       boxPub: d.boxPub,

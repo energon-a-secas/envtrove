@@ -8,7 +8,8 @@ recovery phrase.
 
 In scope: anything that lets the Convex deployment, a network observer, another enrolled machine
 after revocation, or a holder of only a Clerk or Convex credential read or forge a value; replay
-or signature bypass on the HTTP actions; values, keys or the recovery phrase reaching any log,
+or signature bypass on the HTTP actions; a browser device acting without the owner's Clerk
+sign-in when `ENVTROVE_CLERK_SUBJECT` is set; script injection into the dashboard; values, keys or the recovery phrase reaching any log,
 cache, inventory or error message.
 
 Out of scope: malware already running as you on an enrolled machine; the server seeing variable

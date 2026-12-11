@@ -11,5 +11,5 @@
     "types": ["node", "vite/client"],
     "lib": ["ES2022", "DOM"]
   },
-  "include": ["src", "test", "convex", "scripts"]
+  "include": ["src", "test", "convex", "scripts", "web/src"]
 }

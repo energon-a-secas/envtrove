@@ -6,14 +6,25 @@ import type { Id } from "./_generated/dataModel";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { HEADER, MAX_SKEW_MS, NAME_RE, SLUG_RE, approvalString, revokeString, signingString } from "./lib/protocol";
 
-type Device = { _id: Id<"devices">; status: "pending" | "active" | "revoked"; name: string; accountWrap?: string };
+type Device = { _id: Id<"devices">; status: "pending" | "active" | "revoked"; name: string; kind?: "cli" | "browser"; accountWrap?: string };
 type Handler = (ctx: ActionCtx, req: { device: Device; body: any; url: URL }) => Promise<unknown>;
 
 const MAX_BODY = 512 * 1024;
 const MAX_CIPHERTEXT = 64 * 1024;
 
+// The dashboard is a static page on another origin. Requests are authenticated by signature (and
+// a Clerk bearer token for browser devices), never by cookies, so a permissive origin is safe;
+// ENVTROVE_WEB_ORIGIN narrows it to your own dashboard anyway.
+const corsHeaders = () => ({
+  "access-control-allow-origin": process.env.ENVTROVE_WEB_ORIGIN ?? "*",
+  "access-control-allow-headers": "content-type, authorization, x-envtrove-device, x-envtrove-ts, x-envtrove-nonce, x-envtrove-sig",
+  "access-control-allow-methods": "GET, POST, OPTIONS",
+  "access-control-max-age": "86400",
+  vary: "origin",
+});
+
 const json = (status: number, data: unknown) =>
-  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders() } });
 
 class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -67,6 +78,19 @@ function run(fn: (ctx: ActionCtx, req: Request) => Promise<unknown>) {
   });
 }
 
+/**
+ * Browser devices are the dashboard. When ENVTROVE_CLERK_SUBJECT is set (the owner's Clerk user id,
+ * with CLERK_JWT_ISSUER_DOMAIN in auth.config.ts), they must also carry that user's Clerk token:
+ * keys lifted from a browser profile are useless without the sign-in, and the sign-in alone
+ * decrypts nothing. Command-line devices sign with a keychain key and need no Clerk.
+ */
+async function requireOwner(ctx: ActionCtx) {
+  const owner = process.env.ENVTROVE_CLERK_SUBJECT;
+  if (!owner) return;
+  const who = await ctx.auth.getUserIdentity();
+  if (!who || who.subject !== owner) throw new HttpError(401, "sign in with the vault owner's account");
+}
+
 /** Every route but bootstrap and enroll goes through here: a fresh, unreplayed signature from a known device. */
 function signed(handler: Handler, opts: { allowPending?: boolean } = {}) {
   return run(async (ctx, req) => {
@@ -84,6 +108,7 @@ function signed(handler: Handler, opts: { allowPending?: boolean } = {}) {
       throw new HttpError(401, "bad signature");
     if (device.status === "revoked") throw new HttpError(403, "device revoked");
     if (device.status === "pending" && !opts.allowPending) throw new HttpError(403, "device not approved yet");
+    if (device.kind === "browser") await requireOwner(ctx);
     await ctx.runMutation(internal.vault.consumeNonce, { deviceId: device._id, nonce });
     let parsed: any = {};
     if (body) {
@@ -98,8 +123,15 @@ function signed(handler: Handler, opts: { allowPending?: boolean } = {}) {
 }
 
 const http = httpRouter();
-const route = (method: "GET" | "POST", path: string, handler: ReturnType<typeof httpAction>) =>
+const preflight = httpAction(async () => new Response(null, { status: 204, headers: corsHeaders() }));
+const route = (method: "GET" | "POST", path: string, handler: ReturnType<typeof httpAction>) => {
   http.route({ path, method, handler });
+  try {
+    http.route({ path, method: "OPTIONS", handler: preflight });
+  } catch {
+    /* already registered for a GET/POST pair on the same path */
+  }
+};
 
 route(
   "GET",
@@ -138,10 +170,13 @@ route(
   run(async (ctx, req) => {
     const b = JSON.parse(await readBody(req));
     if (!isB64(b.signPub, 100) || !isB64(b.boxPub, 100)) throw bad("invalid keys");
+    const kind = b.kind === "browser" ? "browser" : "cli";
+    if (kind === "browser") await requireOwner(ctx);
     const deviceId = await ctx.runMutation(internal.vault.enroll, {
       name: str(b.name, SLUG_RE, "device name"),
       signPub: b.signPub,
       boxPub: b.boxPub,
+      kind,
     });
     return { deviceId };
   }),

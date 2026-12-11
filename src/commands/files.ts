@@ -10,6 +10,9 @@ import { Session } from "../core/session.js";
 import { ago, confirm, err, out, table } from "../core/ui.js";
 import { analyse, envFromFile, hunt, indexOf, tildify, type FileIndex, type FoundFile, type Finding } from "../scan/hunt.js";
 import { push } from "./secrets.js";
+import { matcher, searchIndex } from "../scan/search.js";
+
+export { matcher, searchIndex };
 import { SLUG_RE } from "../../convex/lib/protocol.js";
 
 /** Where to look: explicit paths, else --home, else the configured roots, else the current folder. */
@@ -36,25 +39,6 @@ export async function findFiles(cfg: Config, starts: string[], s?: Session) {
   const withFp = s ? idx.map((f, i) => ({ ...f, fingerprints: Object.fromEntries([...files[i].values].map(([k, v]) => [k, c.fingerprint(s.fingerprintKey, v)])) })) : undefined;
   await saveInventory("files", idx, s, withFp);
   return files;
-}
-
-/** Glob (`*`, `?`) or /regex/, case-insensitive, matched against variable names. */
-export function matcher(pattern: string): (name: string) => boolean {
-  const m = /^\/(.+)\/([a-z]*)$/.exec(pattern);
-  if (m) {
-    const re = new RegExp(m[1], m[2].includes("i") ? m[2] : m[2] + "i");
-    return (n) => re.test(n);
-  }
-  if (!/[*?]/.test(pattern)) return (n) => n.toLowerCase().includes(pattern.toLowerCase());
-  const re = new RegExp("^" + pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$", "i");
-  return (n) => re.test(n);
-}
-
-export function searchIndex(index: FileIndex, pattern: string) {
-  const hit = matcher(pattern);
-  const rows: { name: string; file: string; repo: string | null }[] = [];
-  for (const f of index) for (const n of f.names) if (hit(n)) rows.push({ name: n, file: f.path, repo: f.repo });
-  return rows.sort((a, b) => a.name.localeCompare(b.name) || a.file.localeCompare(b.file));
 }
 
 /** Findings plus, with a vault, which repo files hold values the vault does not have. */
