@@ -1,12 +1,32 @@
 {
-  "name": "envkeep",
-  "version": "0.1.0",
-  "private": true,
-  "description": "Zero-knowledge .env manager: a CLI that encrypts on your devices and a Convex vault that only stores ciphertext",
+  "name": "envtrove",
+  "version": "0.2.0",
+  "description": "Find, organize and sync every .env file across your machines, through an end-to-end encrypted vault you host on Convex.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/energon-a-secas/envtrove.git"
+  },
+  "homepage": "https://github.com/energon-a-secas/envtrove#readme",
+  "keywords": [
+    "dotenv",
+    "env",
+    "secrets",
+    "convex",
+    "zero-knowledge",
+    "cli",
+    "netlify",
+    "github-actions"
+  ],
   "type": "module",
   "bin": {
-    "envkeep": "dist/envkeep.mjs"
+    "envtrove": "dist/envtrove.mjs"
   },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "engines": {
     "node": ">=20"
   },
@@ -15,8 +35,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "convex:dev": "convex dev",
-    "envkeep": "tsx src/cli.ts",
-    "test:watch": "vitest"
+    "envtrove": "tsx src/cli.ts",
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
     "@napi-rs/keyring": "^2.1.2",

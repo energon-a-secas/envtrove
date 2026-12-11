@@ -104,17 +104,17 @@ const route = (method: "GET" | "POST", path: string, handler: ReturnType<typeof 
 route(
   "GET",
   "/v1/health",
-  httpAction(async () => json(200, { ok: true, service: "envkeep" })),
+  httpAction(async () => json(200, { ok: true, service: "envtrove" })),
 );
 
-// First device only. Needs ENVKEEP_BOOTSTRAP_TOKEN, set with `npx convex env set`.
+// First device only. Needs ENVTROVE_BOOTSTRAP_TOKEN, set with `npx convex env set`.
 route(
   "POST",
   "/v1/bootstrap",
   run(async (ctx, req) => {
     const b = JSON.parse(await readBody(req));
-    const expected = process.env.ENVKEEP_BOOTSTRAP_TOKEN;
-    if (!expected || expected.length < 16) throw new HttpError(403, "ENVKEEP_BOOTSTRAP_TOKEN is not set on the deployment");
+    const expected = process.env.ENVTROVE_BOOTSTRAP_TOKEN;
+    if (!expected || expected.length < 16) throw new HttpError(403, "ENVTROVE_BOOTSTRAP_TOKEN is not set on the deployment");
     if (typeof b.bootstrapToken !== "string" || !safeEqual(b.bootstrapToken, expected)) throw new HttpError(403, "bad bootstrap token");
     for (const k of ["signPub", "boxPub", "accountWrap", "authPub", "recoveryWrap", "recoverySalt"])
       if (!isB64(b[k])) throw bad(`invalid ${k}`);

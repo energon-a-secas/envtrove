@@ -7,12 +7,12 @@ import schema from "../convex/schema";
 import type { Fetch } from "../src/core/api";
 
 export const BOOTSTRAP = "test-bootstrap-token-0123456789";
-export const URL_ = "https://envkeep-test.convex.site";
+export const URL_ = "https://envtrove-test.convex.site";
 
 export function backend() {
-  process.env.ENVKEEP_BOOTSTRAP_TOKEN = BOOTSTRAP;
-  process.env.ENVKEEP_KEYSTORE = "file";
-  process.env.ENVKEEP_INSECURE_FAST_KDF = "1";
+  process.env.ENVTROVE_BOOTSTRAP_TOKEN = BOOTSTRAP;
+  process.env.ENVTROVE_KEYSTORE = "file";
+  process.env.ENVTROVE_INSECURE_FAST_KDF = "1";
   const t = convexTest(schema, import.meta.glob("../convex/**/*.*s"));
   const fetch: Fetch = (url, init) => {
     const u = new URL(url);
@@ -23,11 +23,11 @@ export function backend() {
 
 /** A machine is a home directory: its own config, keys and cache. */
 export function machine(name: string) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), `envkeep-${name}-`));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), `envtrove-${name}-`));
   return {
     home,
     use() {
-      process.env.ENVKEEP_HOME = home;
+      process.env.ENVTROVE_HOME = home;
     },
   };
 }

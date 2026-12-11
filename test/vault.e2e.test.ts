@@ -210,7 +210,7 @@ describe("keystore", () => {
     await c.ready();
     const m = machine("ks");
     m.use();
-    process.env.ENVKEEP_KEYSTORE = "file";
+    process.env.ENVTROVE_KEYSTORE = "file";
     const k = c.generateDeviceKeys();
     await keyStore().save(keyAccount(URL_), k);
     expect(await keyStore().load(keyAccount(URL_))).toEqual(k);

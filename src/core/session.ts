@@ -33,12 +33,12 @@ export class Session {
   static async open(opts: { fetch?: Fetch; cfg?: Config } = {}): Promise<Session> {
     await c.ready();
     const cfg = opts.cfg ?? loadConfig();
-    if (!cfg.url || !cfg.deviceId) throw new Error("this machine is not set up yet: run `envkeep setup` (first machine) or `envkeep enroll`");
+    if (!cfg.url || !cfg.deviceId) throw new Error("this machine is not set up yet: run `envtrove setup` (first machine) or `envtrove enroll`");
     const keys = await keyStore().load(keyAccount(cfg.url));
-    if (!keys) throw new Error("device keys are missing from the keychain; enroll this machine again with `envkeep enroll`");
+    if (!keys) throw new Error("device keys are missing from the keychain; enroll this machine again with `envtrove enroll`");
     const api = new Api(cfg.url, { deviceId: cfg.deviceId, signSec: keys.signSec }, opts.fetch);
     const me = await api.get<{ status: string; accountWrap?: string }>("/v1/me");
-    if (me.status !== "active" || !me.accountWrap) throw new Error(`this device is ${me.status}; approve it from another device or with \`envkeep recover\``);
+    if (me.status !== "active" || !me.accountWrap) throw new Error(`this device is ${me.status}; approve it from another device or with \`envtrove recover\``);
     return new Session(cfg, api, keys, c.openSealed(keys, me.accountWrap));
   }
 

@@ -39,7 +39,7 @@ export function saveConfig(cfg: Config): void {
   if (cfg.deviceId) clean.deviceId = cfg.deviceId;
   if (cfg.deviceName) clean.deviceName = cfg.deviceName;
   clean.root = cfg.root.map((r) => (r.workspace ? r : { name: r.name, path: r.path }));
-  fs.writeFileSync(configFile(), "# envkeep machine config. No secrets here; keys live in the OS keychain.\n" + stringify(clean) + "\n");
+  fs.writeFileSync(configFile(), "# envtrove machine config. No secrets here; keys live in the OS keychain.\n" + stringify(clean) + "\n");
 }
 
 export const rootPaths = (cfg: Config) => cfg.root.map((r) => ({ ...r, abs: expandPath(r.path), workspace: r.workspace ?? r.name }));

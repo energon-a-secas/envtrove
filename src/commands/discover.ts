@@ -28,7 +28,7 @@ export interface RepoStatus {
 /** Scans every root, compares with the vault, and (when online) reports names-only inventory. */
 export async function computeStatus(opts: { offline?: boolean; env?: string; only?: string; cfg?: Config; session?: Session }): Promise<{ rows: RepoStatus[]; session?: Session }> {
   const cfg = opts.cfg ?? loadConfig();
-  if (cfg.root.length === 0) throw new Error("no roots configured: `envkeep roots add <name> <path>`");
+  if (cfg.root.length === 0) throw new Error("no roots configured: `envtrove roots add <name> <path>`");
   const reports = scanAll(cfg, opts.only);
   let s = opts.session;
   if (!opts.offline && !s) s = await Session.open({ cfg });
@@ -127,7 +127,7 @@ export function register(program: Command) {
       const dir = findRepoRoot(repo ? path.resolve(repo) : process.cwd());
       if (!dir) throw new Error("not inside a git repository");
       const { rows } = await computeStatus({ offline: o.offline, env: o.env, only: dir });
-      if (rows.length === 0) throw new Error(`${dir} is not under any configured root; add one with \`envkeep roots add\``);
+      if (rows.length === 0) throw new Error(`${dir} is not under any configured root; add one with \`envtrove roots add\``);
       const r = rows[0];
       const rep = r.report;
       out(`${rep.path}\n  project ${rep.workspace}/${rep.project}  env ${r.env}  contract ${rep.declaredFrom ?? "none"}\n`);
@@ -148,10 +148,10 @@ export function register(program: Command) {
       }
       if (!rep.declaredFrom) fixes.push("create .env.schema (Varlock syntax) or .env.example listing what the repo needs");
       if (rep.undeclared.length) fixes.push(`declare ${list(rep.undeclared)} in ${rep.declaredFrom ?? ".env.schema"}`);
-      if (r.notInVault.length) fixes.push(`envkeep push${o.env ? ` -e ${o.env}` : ""}`);
-      if (r.missing.length) fixes.push(...r.missing.map((n) => `envkeep set ${n}${o.env ? ` -e ${o.env}` : ""}`));
-      if (r.notLocal.length) fixes.push(`envkeep pull${o.env ? ` -e ${o.env}` : ""}   # or run without a file: envkeep run -- <command>`);
-      if (r.drift.length) fixes.push(`compare ${list(r.drift)}: \`envkeep push\` to keep the local values, \`envkeep pull\` to take the vault's`);
+      if (r.notInVault.length) fixes.push(`envtrove push${o.env ? ` -e ${o.env}` : ""}`);
+      if (r.missing.length) fixes.push(...r.missing.map((n) => `envtrove set ${n}${o.env ? ` -e ${o.env}` : ""}`));
+      if (r.notLocal.length) fixes.push(`envtrove pull${o.env ? ` -e ${o.env}` : ""}   # or run without a file: envtrove run -- <command>`);
+      if (r.drift.length) fixes.push(`compare ${list(r.drift)}: \`envtrove push\` to keep the local values, \`envtrove pull\` to take the vault's`);
       out(fixes.length ? `\nFix:\n${fixes.map((f) => "  " + f).join("\n")}` : "\nNothing to fix.");
       if (!r.ok) process.exitCode = 1;
     });
@@ -193,7 +193,7 @@ async function machineDoctor() {
   const cfg = loadConfig();
   const line = (ok: boolean, what: string, hint = "") => out(`${ok ? "ok  " : "FAIL"}  ${what}${!ok && hint ? `   -> ${hint}` : ""}`);
   for (const bin of ["git", "gh", "netlify", "node"]) line(!!which(bin), `${bin} installed`, `install ${bin}`);
-  line(!!cfg.url && !!cfg.deviceId, "enrolled in a vault", "envkeep setup | envkeep enroll --url <url>");
+  line(!!cfg.url && !!cfg.deviceId, "enrolled in a vault", "envtrove setup | envtrove enroll --url <url>");
   if (cfg.url && cfg.deviceId) {
     try {
       await Session.open({ cfg });
@@ -214,5 +214,5 @@ async function machineDoctor() {
     const emails = new Set(repos.map((x) => (git(x.path, ["config", "user.email"]) ?? "").trim()).filter(Boolean));
     line(emails.size <= 1, `root ${r.name}: ${repos.length} repos, git identity ${[...emails].join(", ") || "unset"}`, "set user.email per root with includeIf in ~/.gitconfig");
   }
-  if (cfg.root.length === 0) err("No roots configured: `envkeep roots add <name> <path>`.");
+  if (cfg.root.length === 0) err("No roots configured: `envtrove roots add <name> <path>`.");
 }

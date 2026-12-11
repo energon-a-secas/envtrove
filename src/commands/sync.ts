@@ -9,7 +9,7 @@ import type { Fetch, SyncPlan, SyncTarget } from "../sync/types.js";
 import { repoCtx } from "./secrets.js";
 
 /** Integration tokens live in the vault too, in this project, so a new machine needs nothing else. */
-export const INTEGRATIONS = { workspace: "envkeep", project: "integrations", env: "default" };
+export const INTEGRATIONS = { workspace: "envtrove", project: "integrations", env: "default" };
 const TOKEN_NAMES: Record<string, string> = { netlify: "NETLIFY_AUTH_TOKEN", github: "GITHUB_TOKEN" };
 
 export async function integrationToken(s: Session, service: "netlify" | "github"): Promise<string> {
@@ -26,7 +26,7 @@ export async function integrationToken(s: Session, service: "netlify" | "github"
       /* gh not installed or not logged in */
     }
   }
-  throw new Error(`no ${service} token: run \`envkeep token set ${service}\` (stored encrypted in the vault) or set ${name}`);
+  throw new Error(`no ${service} token: run \`envtrove token set ${service}\` (stored encrypted in the vault) or set ${name}`);
 }
 
 export interface SavedSync {
@@ -80,7 +80,7 @@ export function register(program: Command) {
     .argument("<action>", "set")
     .argument("<service>", "netlify | github")
     .action(async (action, service) => {
-      if (action !== "set" || !TOKEN_NAMES[service]) throw new Error("usage: envkeep token set netlify|github");
+      if (action !== "set" || !TOKEN_NAMES[service]) throw new Error("usage: envtrove token set netlify|github");
       const s = await Session.open();
       const value = await ask(`${TOKEN_NAMES[service]}: `, { hidden: true });
       const { project } = await s.ensureProject(INTEGRATIONS.workspace, INTEGRATIONS.project);
@@ -88,7 +88,7 @@ export function register(program: Command) {
       out(`Stored. Every enrolled machine can now sync to ${service}.`);
     });
 
-  const sync = program.command("sync").description("push this repo's vault values to Netlify or GitHub Actions; with no target, run the syncs saved in .envkeep.json");
+  const sync = program.command("sync").description("push this repo's vault values to Netlify or GitHub Actions; with no target, run the syncs saved in .envtrove.json");
   const common = (cmd: Command) =>
     cmd
       .option("-e, --env <env>", "vault environment to push")
@@ -96,7 +96,7 @@ export function register(program: Command) {
       .option("--prune", "delete variables the vault does not have")
       .option("--dry-run", "show the plan only")
       .option("-y, --yes", "do not ask")
-      .option("--save", "remember this sync in .envkeep.json");
+      .option("--save", "remember this sync in .envtrove.json");
 
   const runOne = async (saved: SavedSync, o: any) => {
     const s = await Session.open();
@@ -109,7 +109,7 @@ export function register(program: Command) {
       const link = readLink(ctx.repo) ?? { workspace: ctx.workspace, project: ctx.projectName };
       const list: SavedSync[] = ((link.sync ?? []) as SavedSync[]).filter((x: SavedSync) => JSON.stringify({ ...x, env: "" }) !== JSON.stringify({ ...saved, env: "" }));
       writeLink(ctx.repo, { ...link, sync: [...list, saved] });
-      out("  saved to .envkeep.json");
+      out("  saved to .envtrove.json");
     }
   };
 
@@ -129,10 +129,10 @@ export function register(program: Command) {
       await runOne({ target: "github", repo: o.repo, environment: o.environment, env: o.env ?? repoCtx(undefined, undefined).env }, o);
     });
 
-  common(sync.command("all", { isDefault: true }).description("run every sync saved in .envkeep.json")).action(async (o) => {
+  common(sync.command("all", { isDefault: true }).description("run every sync saved in .envtrove.json")).action(async (o) => {
     const ctx = repoCtx(undefined, undefined);
     const saved: SavedSync[] = (readLink(ctx.repo)?.sync as SavedSync[] | undefined) ?? [];
-    if (saved.length === 0) throw new Error("no saved syncs; run `envkeep sync netlify ...` or `envkeep sync github ...` with --save first");
+    if (saved.length === 0) throw new Error("no saved syncs; run `envtrove sync netlify ...` or `envtrove sync github ...` with --save first");
     for (const x of saved) await runOne(x, { ...o, save: false });
   });
 }

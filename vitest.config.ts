@@ -6,10 +6,9 @@ export default defineConfig({
     environment: "node",
     server: { deps: { inline: ["convex-test"] } },
     testTimeout: 60_000,
-    // Each file switches ENVKEEP_HOME to simulate machines; keep files isolated.
+    // Each file switches ENVTROVE_HOME to simulate machines; keep files isolated.
     pool: "forks",
-    // Vitest puts its module cache in the workspace root's node_modules by default, which here
-    // is the monorepo root (untracked noise). Keep it inside this package's ignored node_modules.
+    // Keep Vitest's module cache in this package's node_modules even inside a larger workspace.
     fsModuleCachePath: fileURLToPath(new URL("./node_modules/.vitest-cache", import.meta.url)),
   },
 });

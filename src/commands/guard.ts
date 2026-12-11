@@ -52,7 +52,7 @@ export async function guard(repo: string, opts: { staged?: boolean; offline?: bo
       const p = await s.findProject(link.workspace, link.project);
       if (p) for (const env of await s.envs(p)) for (const [name, value] of await s.values(p, env)) secrets.push({ name, value, source: `vault:${env}` });
     } catch (e) {
-      err(`envkeep guard: vault unavailable (${(e as Error).message}); checking local .env values only`);
+      err(`envtrove guard: vault unavailable (${(e as Error).message}); checking local .env values only`);
     }
   }
   const names = (opts.staged ? git(repo, ["diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"]) : git(repo, ["ls-files", "-z"])) ?? "";
@@ -76,7 +76,7 @@ export async function guard(repo: string, opts: { staged?: boolean; offline?: bo
   return leaks;
 }
 
-const HOOK = "#!/bin/sh\n# installed by envkeep: blocks commits that contain a known secret value\nexec envkeep guard --staged\n";
+const HOOK = "#!/bin/sh\n# installed by envtrove: blocks commits that contain a known secret value\nexec envtrove guard --staged\n";
 
 export function register(program: Command) {
   program
@@ -100,13 +100,13 @@ export function register(program: Command) {
     .argument("<action>", "install")
     .option("--force", "replace an existing pre-commit hook")
     .action((action, o) => {
-      if (action !== "install") throw new Error("only `envkeep hook install` is supported");
+      if (action !== "install") throw new Error("only `envtrove hook install` is supported");
       const repo = findRepoRoot();
       if (!repo) throw new Error("not inside a git repository");
       const hooksDir = (git(repo, ["rev-parse", "--git-path", "hooks"]) ?? ".git/hooks").trim();
       const file = path.resolve(repo, hooksDir, "pre-commit");
-      if (fs.existsSync(file) && !fs.readFileSync(file, "utf8").includes("installed by envkeep") && !o.force)
-        throw new Error(`${file} already exists; add \`envkeep guard --staged\` to it, or pass --force`);
+      if (fs.existsSync(file) && !fs.readFileSync(file, "utf8").includes("installed by envtrove") && !o.force)
+        throw new Error(`${file} already exists; add \`envtrove guard --staged\` to it, or pass --force`);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, HOOK, { mode: 0o755 });
       out(`Installed ${file}`);

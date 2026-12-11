@@ -4,7 +4,7 @@ import { build } from "esbuild";
 
 await build({
   entryPoints: ["src/cli.ts"],
-  outfile: "dist/envkeep.mjs",
+  outfile: "dist/envtrove.mjs",
   bundle: true,
   platform: "node",
   format: "esm",
@@ -13,4 +13,4 @@ await build({
   banner: { js: "#!/usr/bin/env node\nimport { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
   legalComments: "linked",
 });
-console.log("built dist/envkeep.mjs");
+console.log("built dist/envtrove.mjs");

@@ -2,14 +2,14 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
-export const PROTOCOL = "envkeep-v1";
+export const PROTOCOL = "envtrove-v1";
 export const MAX_SKEW_MS = 5 * 60 * 1000;
 
 export const HEADER = {
-  device: "x-envkeep-device",
-  ts: "x-envkeep-ts",
-  nonce: "x-envkeep-nonce",
-  sig: "x-envkeep-sig",
+  device: "x-envtrove-device",
+  ts: "x-envtrove-ts",
+  nonce: "x-envtrove-nonce",
+  sig: "x-envtrove-sig",
 } as const;
 
 /** The exact bytes a device signs for one request. */

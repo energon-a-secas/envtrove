@@ -1,12 +1,12 @@
 // Device private keys. Default: the OS keychain (macOS Keychain, Windows Credential Manager,
-// Linux Secret Service) through @napi-rs/keyring. ENVKEEP_KEYSTORE=file is for CI and tests only:
+// Linux Secret Service) through @napi-rs/keyring. ENVTROVE_KEYSTORE=file is for CI and tests only:
 // an owner-only file, with a warning, because it is only as safe as the disk.
 import fs from "node:fs";
 import path from "node:path";
 import type { DeviceKeys } from "./crypto.js";
 import { configDir } from "./paths.js";
 
-const SERVICE = "envkeep";
+const SERVICE = "envtrove";
 
 export interface KeyStore {
   kind: string;
@@ -56,7 +56,7 @@ class FileStore implements KeyStore {
 }
 
 export function keyStore(): KeyStore {
-  return process.env.ENVKEEP_KEYSTORE === "file" ? new FileStore() : new KeyringStore();
+  return process.env.ENVTROVE_KEYSTORE === "file" ? new FileStore() : new KeyringStore();
 }
 
 /** The keychain entry name for this machine's device keys, one per vault URL. */

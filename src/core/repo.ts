@@ -5,7 +5,7 @@ import type { Config } from "./config.js";
 import { rootPaths } from "./config.js";
 import { isInside } from "./paths.js";
 
-export const LINK_FILE = ".envkeep.json";
+export const LINK_FILE = ".envtrove.json";
 
 export interface RepoLink {
   workspace: string;
@@ -36,7 +36,7 @@ export function writeLink(repo: string, link: RepoLink): void {
   fs.writeFileSync(path.join(repo, LINK_FILE), JSON.stringify(link, null, 2) + "\n");
 }
 
-/** The vault project a repo maps to: its .envkeep.json, else the root it sits under plus its folder name. */
+/** The vault project a repo maps to: its .envtrove.json, else the root it sits under plus its folder name. */
 export function resolveLink(cfg: Config, repo: string): RepoLink {
   const linked = readLink(repo);
   if (linked) return linked;

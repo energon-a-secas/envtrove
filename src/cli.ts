@@ -9,9 +9,9 @@ import { register as files } from "./commands/files.js";
 import { register as sync } from "./commands/sync.js";
 
 const program = new Command()
-  .name("envkeep")
+  .name("envtrove")
   .description("Zero-knowledge .env manager. Values are encrypted on your machines; the vault stores ciphertext only.")
-  .version("0.1.0")
+  .version("0.2.0")
   .showHelpAfterError();
 
 devices(program);
@@ -23,6 +23,6 @@ sync(program);
 
 program.parseAsync(process.argv).catch((e: unknown) => {
   const msg = e instanceof ApiError ? `vault: ${e.message}` : e instanceof Error ? e.message : String(e);
-  err(`envkeep: ${msg}`);
+  err(`envtrove: ${msg}`);
   process.exit(process.exitCode && process.exitCode !== 0 ? process.exitCode : 2);
 });

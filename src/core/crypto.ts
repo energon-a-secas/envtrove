@@ -60,14 +60,14 @@ export function sign(signSecB64: string, message: string): string {
 
 /** Ed25519 key pair every holder of the account key can derive; the server knows only the public half. */
 export function accountAuthKeys(accountKey: Uint8Array): { pub: string; sec: string } {
-  const seed = s().crypto_kdf_derive_from_key(32, 1, "envkeepA", accountKey);
+  const seed = s().crypto_kdf_derive_from_key(32, 1, "envtrovA", accountKey);
   const kp = s().crypto_sign_seed_keypair(seed);
   return { pub: toB64(kp.publicKey), sec: toB64(kp.privateKey) };
 }
 
 /** Key for fingerprints sent to the server. Derived from the account key, so the server cannot test guesses. */
 export function fingerprintKey(accountKey: Uint8Array): Uint8Array {
-  return s().crypto_kdf_derive_from_key(32, 2, "envkeepH", accountKey);
+  return s().crypto_kdf_derive_from_key(32, 2, "envtrovH", accountKey);
 }
 
 export function fingerprint(key: Uint8Array, value: string): string {
@@ -96,9 +96,9 @@ export function aeadDecrypt(key: Uint8Array, b64: string, aad: string): Uint8Arr
 // Associated data. Binding the slot means the server cannot swap two values, move one to another
 // project or environment, or replay an old version under a newer number without decryption failing.
 export const aad = {
-  value: (projectId: string, env: string, name: string, version: number) => `envkeep-v1|value|${projectId}|${env}|${name}|${version}`,
-  projectKey: (projectId: string, workspace: string, name: string) => `envkeep-v1|project|${projectId}|${workspace}|${name}`,
-  recovery: "envkeep-v1|recovery",
+  value: (projectId: string, env: string, name: string, version: number) => `envtrove-v1|value|${projectId}|${env}|${name}|${version}`,
+  projectKey: (projectId: string, workspace: string, name: string) => `envtrove-v1|project|${projectId}|${workspace}|${name}`,
+  recovery: "envtrove-v1|recovery",
 };
 
 export const encryptValue = (projectKey: Uint8Array, value: string, projectId: string, env: string, name: string, version: number) =>
@@ -111,7 +111,7 @@ export const decryptValue = (projectKey: Uint8Array, ct: string, projectId: stri
 
 /** Argon2id cost. Moderate is about 1s and 256 MiB on a laptop; tests may lower it. */
 function kdfCost(): { ops: number; mem: number } {
-  if (process.env.ENVKEEP_INSECURE_FAST_KDF === "1") return { ops: s().crypto_pwhash_OPSLIMIT_MIN, mem: s().crypto_pwhash_MEMLIMIT_MIN };
+  if (process.env.ENVTROVE_INSECURE_FAST_KDF === "1") return { ops: s().crypto_pwhash_OPSLIMIT_MIN, mem: s().crypto_pwhash_MEMLIMIT_MIN };
   return { ops: s().crypto_pwhash_OPSLIMIT_MODERATE, mem: s().crypto_pwhash_MEMLIMIT_MODERATE };
 }
 

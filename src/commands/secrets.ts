@@ -32,7 +32,7 @@ export function repoCtx(dir: string | undefined, envOpt: string | undefined): Re
 async function projectFor(s: Session, ctx: RepoCtx, create: boolean): Promise<Project> {
   if (create) return (await s.ensureProject(ctx.workspace, ctx.projectName)).project;
   const p = await s.findProject(ctx.workspace, ctx.projectName);
-  if (!p) throw new Error(`no vault project ${ctx.workspace}/${ctx.projectName}; create it with \`envkeep push\` or \`envkeep set\``);
+  if (!p) throw new Error(`no vault project ${ctx.workspace}/${ctx.projectName}; create it with \`envtrove push\` or \`envtrove set\``);
   return p;
 }
 
@@ -72,7 +72,7 @@ export async function pull(s: Session, ctx: RepoCtx, opts: { out?: string; force
   const target = path.join(ctx.repo, rel);
   if (isTracked(ctx.repo, rel)) throw new Error(`${rel} is tracked by git; untrack it first (git rm --cached ${rel})`);
   if (!isIgnored(ctx.repo, rel) && !opts.force) throw new Error(`${rel} is not git-ignored; add it to .gitignore (or pass --force)`);
-  const body = serializeDotenv(values, `written by envkeep pull from ${ctx.workspace}/${ctx.projectName} [${ctx.env}]\ndo not commit; edit with \`envkeep set\` or push changes back with \`envkeep push\``);
+  const body = serializeDotenv(values, `written by envtrove pull from ${ctx.workspace}/${ctx.projectName} [${ctx.env}]\ndo not commit; edit with \`envtrove set\` or push changes back with \`envtrove push\``);
   fs.writeFileSync(target, body, { mode: 0o600 });
   try {
     fs.chmodSync(target, 0o600);

@@ -71,7 +71,7 @@ export async function tidy(cfg: Config, files: FoundFile[], s: Session | undefin
     const missing = [...f.values.keys()].filter((k) => !vault.has(k));
     const differ = [...f.values].filter(([k, v]) => vault.has(k) && vault.get(k) !== v).map(([k]) => k);
     if (missing.length)
-      findings.push({ kind: "not-backed-up", severity: "warn", message: `${f.display}: ${missing.length} variable(s) not in the vault (${link.workspace}/${link.project} [${env}]). \`envkeep import\` saves them.`, files: [f.display] });
+      findings.push({ kind: "not-backed-up", severity: "warn", message: `${f.display}: ${missing.length} variable(s) not in the vault (${link.workspace}/${link.project} [${env}]). \`envtrove import\` saves them.`, files: [f.display] });
     if (differ.length)
       findings.push({ kind: "drift", severity: "info", message: `${f.display}: ${differ.join(", ")} differ from the vault.`, files: [f.display] });
   }
@@ -93,7 +93,7 @@ export function register(program: Command) {
       const label = (f: FoundFile) => (f.template ? "template" : !f.repo ? "no repo" : f.tracked ? "TRACKED" : f.ignored ? "ignored" : "NOT IGNORED");
       out(table([["FILE", "STATUS", "VARS", "ENV", "CHANGED"], ...files.map((f) => [f.display, label(f), String(f.names.length), f.template ? "" : envFromFile(f.name), ago(f.mtime)])]));
       const real = files.filter((f) => !f.template);
-      out(`\n${real.length} env file(s), ${files.length - real.length} template(s), ${new Set(real.flatMap((f) => f.names)).size} distinct names. Next: \`envkeep tidy\` or \`envkeep search <name>\`.`);
+      out(`\n${real.length} env file(s), ${files.length - real.length} template(s), ${new Set(real.flatMap((f) => f.names)).size} distinct names. Next: \`envtrove tidy\` or \`envtrove search <name>\`.`);
     });
 
   program
@@ -168,7 +168,7 @@ export function register(program: Command) {
         const r = await push(s, { repo, workspace: target.workspace, projectName: target.project, env }, { file: path.relative(repo, f.path), yes: o.yes });
         written += r.written;
       }
-      if (!o.dryRun) out(`Imported ${written} variable(s). Run \`envkeep tidy\` to see what is left.`);
+      if (!o.dryRun) out(`Imported ${written} variable(s). Run \`envtrove tidy\` to see what is left.`);
     });
 }
 

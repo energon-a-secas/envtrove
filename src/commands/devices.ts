@@ -21,8 +21,8 @@ function normaliseUrl(url: string): string {
 export async function setup(opts: { url: string; name?: string; bootstrapToken?: string; fetch?: Fetch }) {
   await c.ready();
   const url = normaliseUrl(opts.url);
-  const token = opts.bootstrapToken ?? process.env.ENVKEEP_BOOTSTRAP_TOKEN;
-  if (!token) throw new Error("pass --bootstrap-token or set ENVKEEP_BOOTSTRAP_TOKEN (the value you set on the deployment)");
+  const token = opts.bootstrapToken ?? process.env.ENVTROVE_BOOTSTRAP_TOKEN;
+  if (!token) throw new Error("pass --bootstrap-token or set ENVTROVE_BOOTSTRAP_TOKEN (the value you set on the deployment)");
   const name = opts.name ?? defaultName();
   const keys = c.generateDeviceKeys();
   const accountKey = c.generateKey();
@@ -64,9 +64,9 @@ export async function enrollRequest(opts: { url: string; name?: string; fetch?: 
 export async function recoverSelf(phrase: string, opts: { fetch?: Fetch } = {}) {
   await c.ready();
   const cfg = loadConfig();
-  if (!cfg.url || !cfg.deviceId) throw new Error("run `envkeep enroll --url ...` first");
+  if (!cfg.url || !cfg.deviceId) throw new Error("run `envtrove enroll --url ...` first");
   const keys = await keyStore().load(keyAccount(cfg.url));
-  if (!keys) throw new Error("device keys missing; run `envkeep enroll` again");
+  if (!keys) throw new Error("device keys missing; run `envtrove enroll` again");
   const api = new Api(cfg.url, { deviceId: cfg.deviceId, signSec: keys.signSec }, opts.fetch);
   const me = await api.get<{ status: string; recovery?: { wrap: string; salt: string } }>("/v1/me");
   if (me.status === "active") return;
@@ -83,7 +83,7 @@ export async function approve(s: Session, codeOrId: string) {
   const devices = await s.api.get<DeviceRow[]>("/v1/devices");
   const want = codeOrId.toUpperCase();
   const d = devices.find((x) => x.status === "pending" && (x.id === codeOrId || deviceCode(x.signPub) === want));
-  if (!d) throw new Error(`no pending device matches ${codeOrId}; run \`envkeep devices\``);
+  if (!d) throw new Error(`no pending device matches ${codeOrId}; run \`envtrove devices\``);
   const accountWrap = c.sealTo(d.boxPub, s.accountKey);
   const authSig = c.sign(c.accountAuthKeys(s.accountKey).sec, approvalString(d.id, d.signPub, d.boxPub, accountWrap));
   await s.api.post("/v1/devices/approve", { deviceId: d.id, accountWrap, authSig });
@@ -104,7 +104,7 @@ export function register(program: Command) {
     .description("create the vault from this machine (first machine only)")
     .requiredOption("--url <url>", "the deployment's HTTP actions URL, https://<name>.convex.site")
     .option("--name <name>", "a name for this machine")
-    .option("--bootstrap-token <token>", "the ENVKEEP_BOOTSTRAP_TOKEN set on the deployment")
+    .option("--bootstrap-token <token>", "the ENVTROVE_BOOTSTRAP_TOKEN set on the deployment")
     .action(async (o) => {
       const r = await setup(o);
       out(`Vault created. This machine is "${r.name}".`);
@@ -114,7 +114,7 @@ export function register(program: Command) {
       const words = r.phrase.split(" ");
       for (let i = 0; i < words.length; i += 6) out("  " + words.slice(i, i + 6).map((w, j) => `${String(i + j + 1).padStart(2)}. ${w.padEnd(9)}`).join(" "));
       out("");
-      out("Next: `envkeep roots add <name> <path>` for each folder of repos, then `envkeep status`.");
+      out("Next: `envtrove roots add <name> <path>` for each folder of repos, then `envtrove status`.");
     });
 
   program
@@ -132,9 +132,9 @@ export function register(program: Command) {
         out("This machine is enrolled.");
         return;
       }
-      out(`Requested. On an enrolled machine run:\n\n  envkeep approve ${r.code}\n\nand check it shows the same code: ${r.code}`);
+      out(`Requested. On an enrolled machine run:\n\n  envtrove approve ${r.code}\n\nand check it shows the same code: ${r.code}`);
       if (!o.wait) return;
-      err("Waiting for approval (Ctrl+C to stop; `envkeep recover` also works later)...");
+      err("Waiting for approval (Ctrl+C to stop; `envtrove recover` also works later)...");
       const api = new Api(r.url, { deviceId: r.deviceId, signSec: r.keys.signSec });
       for (let i = 0; i < 200; i++) {
         await new Promise((res) => setTimeout(res, 3000));

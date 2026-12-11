@@ -10,15 +10,15 @@ export function expandPath(p: string): string {
 }
 
 export function configDir(): string {
-  if (process.env.ENVKEEP_HOME) return path.join(process.env.ENVKEEP_HOME, "config");
-  if (process.platform === "win32") return path.join(process.env.APPDATA ?? path.join(os.homedir(), "AppData", "Roaming"), "envkeep");
-  return path.join(process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), ".config"), "envkeep");
+  if (process.env.ENVTROVE_HOME) return path.join(process.env.ENVTROVE_HOME, "config");
+  if (process.platform === "win32") return path.join(process.env.APPDATA ?? path.join(os.homedir(), "AppData", "Roaming"), "envtrove");
+  return path.join(process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), ".config"), "envtrove");
 }
 
 export function cacheDir(): string {
-  if (process.env.ENVKEEP_HOME) return path.join(process.env.ENVKEEP_HOME, "cache");
-  if (process.platform === "win32") return path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "envkeep");
-  return path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache"), "envkeep");
+  if (process.env.ENVTROVE_HOME) return path.join(process.env.ENVTROVE_HOME, "cache");
+  if (process.platform === "win32") return path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "envtrove");
+  return path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache"), "envtrove");
 }
 
 /** True when `child` is `parent` or inside it, comparing case-insensitively on Windows and macOS. */
