@@ -1,0 +1,289 @@
+import { httpRouter } from "convex/server";
+import { httpAction } from "./_generated/server";
+import type { ActionCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import { ed25519 } from "@noble/curves/ed25519.js";
+import { HEADER, MAX_SKEW_MS, NAME_RE, SLUG_RE, approvalString, revokeString, signingString } from "./lib/protocol";
+
+type Device = { _id: Id<"devices">; status: "pending" | "active" | "revoked"; name: string; accountWrap?: string };
+type Handler = (ctx: ActionCtx, req: { device: Device; body: any; url: URL }) => Promise<unknown>;
+
+const MAX_BODY = 512 * 1024;
+const MAX_CIPHERTEXT = 64 * 1024;
+
+const json = (status: number, data: unknown) =>
+  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+
+class HttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+const bad = (msg: string) => new HttpError(400, msg);
+
+const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const isB64 = (s: unknown, max = MAX_CIPHERTEXT): s is string =>
+  typeof s === "string" && s.length > 0 && s.length <= max && /^[A-Za-z0-9+/]+={0,2}$/.test(s);
+const str = (x: unknown, re: RegExp, what: string): string => {
+  if (typeof x !== "string" || !re.test(x)) throw bad(`invalid ${what}`);
+  return x;
+};
+
+function verifySig(pubB64: string, message: string, sigB64: string): boolean {
+  try {
+    return ed25519.verify(b64(sigB64), new TextEncoder().encode(message), b64(pubB64));
+  } catch {
+    return false;
+  }
+}
+
+/** Constant-time string compare, for the bootstrap token. */
+function safeEqual(a: string, b: string): boolean {
+  const ab = new TextEncoder().encode(a);
+  const bb = new TextEncoder().encode(b);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < Math.max(ab.length, bb.length); i++) diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  return diff === 0;
+}
+
+async function readBody(req: Request): Promise<string> {
+  const text = await req.text();
+  if (text.length > MAX_BODY) throw new HttpError(413, "body too large");
+  return text;
+}
+
+function run(fn: (ctx: ActionCtx, req: Request) => Promise<unknown>) {
+  return httpAction(async (ctx, req) => {
+    try {
+      return json(200, (await fn(ctx, req)) ?? { ok: true });
+    } catch (e) {
+      if (e instanceof HttpError) return json(e.status, { error: e.message });
+      const msg = e instanceof Error ? e.message : String(e);
+      // Mutation errors (conflicts, duplicates) are the caller's problem, not a 500.
+      const known = /conflict|already|unknown|no such|no pending|too many|not initialised|replayed/.test(msg);
+      return json(known ? 409 : 500, { error: known ? msg.replace(/^.*?Uncaught Error: /s, "").split("\n")[0] : "internal error" });
+    }
+  });
+}
+
+/** Every route but bootstrap and enroll goes through here: a fresh, unreplayed signature from a known device. */
+function signed(handler: Handler, opts: { allowPending?: boolean } = {}) {
+  return run(async (ctx, req) => {
+    const url = new URL(req.url);
+    const deviceId = req.headers.get(HEADER.device) ?? "";
+    const ts = req.headers.get(HEADER.ts) ?? "";
+    const nonce = req.headers.get(HEADER.nonce) ?? "";
+    const sig = req.headers.get(HEADER.sig) ?? "";
+    const body = await readBody(req);
+    if (!/^\d{13}$/.test(ts) || Math.abs(Date.now() - Number(ts)) > MAX_SKEW_MS) throw new HttpError(401, "stale or missing timestamp; check the clock");
+    if (!/^[A-Za-z0-9_-]{16,64}$/.test(nonce)) throw new HttpError(401, "missing nonce");
+    const device = (await ctx.runQuery(internal.vault.getDevice, { deviceId })) as (Device & { signPub: string }) | null;
+    if (!device || !isB64(sig, 200)) throw new HttpError(401, "unknown device");
+    if (!verifySig(device.signPub, signingString(req.method, url.pathname + url.search, ts, nonce, body), sig))
+      throw new HttpError(401, "bad signature");
+    if (device.status === "revoked") throw new HttpError(403, "device revoked");
+    if (device.status === "pending" && !opts.allowPending) throw new HttpError(403, "device not approved yet");
+    await ctx.runMutation(internal.vault.consumeNonce, { deviceId: device._id, nonce });
+    let parsed: any = {};
+    if (body) {
+      try {
+        parsed = JSON.parse(body);
+      } catch {
+        throw bad("body is not JSON");
+      }
+    }
+    return handler(ctx, { device, body: parsed, url });
+  });
+}
+
+const http = httpRouter();
+const route = (method: "GET" | "POST", path: string, handler: ReturnType<typeof httpAction>) =>
+  http.route({ path, method, handler });
+
+route(
+  "GET",
+  "/v1/health",
+  httpAction(async () => json(200, { ok: true, service: "envkeep" })),
+);
+
+// First device only. Needs ENVKEEP_BOOTSTRAP_TOKEN, set with `npx convex env set`.
+route(
+  "POST",
+  "/v1/bootstrap",
+  run(async (ctx, req) => {
+    const b = JSON.parse(await readBody(req));
+    const expected = process.env.ENVKEEP_BOOTSTRAP_TOKEN;
+    if (!expected || expected.length < 16) throw new HttpError(403, "ENVKEEP_BOOTSTRAP_TOKEN is not set on the deployment");
+    if (typeof b.bootstrapToken !== "string" || !safeEqual(b.bootstrapToken, expected)) throw new HttpError(403, "bad bootstrap token");
+    for (const k of ["signPub", "boxPub", "accountWrap", "authPub", "recoveryWrap", "recoverySalt"])
+      if (!isB64(b[k])) throw bad(`invalid ${k}`);
+    const deviceId = await ctx.runMutation(internal.vault.bootstrap, {
+      name: str(b.name, SLUG_RE, "device name"),
+      signPub: b.signPub,
+      boxPub: b.boxPub,
+      accountWrap: b.accountWrap,
+      authPub: b.authPub,
+      recoveryWrap: b.recoveryWrap,
+      recoverySalt: b.recoverySalt,
+    });
+    return { deviceId };
+  }),
+);
+
+// Anyone may ask to enroll; nothing is granted until an account-key holder approves.
+route(
+  "POST",
+  "/v1/enroll",
+  run(async (ctx, req) => {
+    const b = JSON.parse(await readBody(req));
+    if (!isB64(b.signPub, 100) || !isB64(b.boxPub, 100)) throw bad("invalid keys");
+    const deviceId = await ctx.runMutation(internal.vault.enroll, {
+      name: str(b.name, SLUG_RE, "device name"),
+      signPub: b.signPub,
+      boxPub: b.boxPub,
+    });
+    return { deviceId };
+  }),
+);
+
+route(
+  "GET",
+  "/v1/me",
+  signed(
+    async (ctx, { device }) => {
+      const res: Record<string, unknown> = { deviceId: device._id, name: device.name, status: device.status };
+      if (device.status === "active") res.accountWrap = device.accountWrap;
+      else {
+        // A pending device may self-approve with the recovery phrase. The wrap is useless without it:
+        // 24 words (256 bits) behind Argon2id.
+        const acct = await ctx.runQuery(internal.vault.getAccount, {});
+        res.recovery = acct && { wrap: acct.recoveryWrap, salt: acct.recoverySalt };
+      }
+      return res;
+    },
+    { allowPending: true },
+  ),
+);
+
+route("GET", "/v1/devices", signed(async (ctx) => ctx.runQuery(internal.vault.listDevices, {})));
+
+route(
+  "POST",
+  "/v1/devices/approve",
+  signed(
+    async (ctx, { device, body }) => {
+      const target = (await ctx.runQuery(internal.vault.getDevice, { deviceId: String(body.deviceId ?? "") })) as
+        | (Device & { signPub: string; boxPub: string })
+        | null;
+      if (!target || target.status !== "pending") throw new HttpError(404, "no pending device with that id");
+      if (device.status === "pending" && device._id !== target._id) throw new HttpError(403, "a pending device can only approve itself");
+      if (!isB64(body.accountWrap) || !isB64(body.authSig, 200)) throw bad("invalid approval");
+      const acct = await ctx.runQuery(internal.vault.getAccount, {});
+      if (!acct) throw new HttpError(409, "vault not initialised");
+      const msg = approvalString(target._id, target.signPub, target.boxPub, body.accountWrap);
+      if (!verifySig(acct.authPub, msg, body.authSig)) throw new HttpError(403, "approval not signed by the account key");
+      await ctx.runMutation(internal.vault.approve, { by: device._id, deviceId: target._id, accountWrap: body.accountWrap });
+    },
+    { allowPending: true },
+  ),
+);
+
+route(
+  "POST",
+  "/v1/devices/revoke",
+  signed(async (ctx, { device, body }) => {
+    const target = (await ctx.runQuery(internal.vault.getDevice, { deviceId: String(body.deviceId ?? "") })) as Device | null;
+    if (!target) throw new HttpError(404, "no such device");
+    const acct = await ctx.runQuery(internal.vault.getAccount, {});
+    if (!acct || !isB64(body.authSig, 200) || !verifySig(acct.authPub, revokeString(target._id), body.authSig))
+      throw new HttpError(403, "revocation not signed by the account key");
+    await ctx.runMutation(internal.vault.revoke, { by: device._id, deviceId: target._id });
+  }),
+);
+
+route("GET", "/v1/projects", signed(async (ctx) => ctx.runQuery(internal.vault.listProjects, {})));
+
+route(
+  "POST",
+  "/v1/projects",
+  signed(async (ctx, { device, body }) => {
+    if (!isB64(body.wrappedKey, 200)) throw bad("invalid wrappedKey");
+    await ctx.runMutation(internal.vault.createProject, {
+      by: device._id,
+      projectId: str(body.projectId, /^[0-9a-f-]{36}$/, "projectId"),
+      workspace: str(body.workspace, SLUG_RE, "workspace"),
+      name: str(body.name, SLUG_RE, "project name"),
+      wrappedKey: body.wrappedKey,
+    });
+  }),
+);
+
+route(
+  "GET",
+  "/v1/secrets",
+  signed(async (ctx, { url }) =>
+    ctx.runQuery(internal.vault.latest, {
+      projectId: str(url.searchParams.get("projectId"), /^[0-9a-f-]{36}$/, "projectId"),
+      env: str(url.searchParams.get("env"), SLUG_RE, "env"),
+    }),
+  ),
+);
+
+route(
+  "GET",
+  "/v1/envs",
+  signed(async (ctx, { url }) =>
+    ctx.runQuery(internal.vault.envs, { projectId: str(url.searchParams.get("projectId"), /^[0-9a-f-]{36}$/, "projectId") }),
+  ),
+);
+
+route(
+  "GET",
+  "/v1/history",
+  signed(async (ctx, { url }) =>
+    ctx.runQuery(internal.vault.history, {
+      projectId: str(url.searchParams.get("projectId"), /^[0-9a-f-]{36}$/, "projectId"),
+      env: str(url.searchParams.get("env"), SLUG_RE, "env"),
+      name: str(url.searchParams.get("name"), NAME_RE, "name"),
+    }),
+  ),
+);
+
+route(
+  "POST",
+  "/v1/secrets",
+  signed(async (ctx, { device, body }) => {
+    if (!Array.isArray(body.writes) || body.writes.length === 0 || body.writes.length > 500) throw bad("writes must be 1 to 500 items");
+    const writes = body.writes.map((w: any) => {
+      if (!Number.isInteger(w?.version) || w.version < 1) throw bad("invalid version");
+      if (w.ciphertext !== null && !isB64(w.ciphertext)) throw bad("invalid ciphertext");
+      return { name: str(w.name, NAME_RE, "variable name"), version: w.version, ciphertext: w.ciphertext };
+    });
+    await ctx.runMutation(internal.vault.write, {
+      by: device._id,
+      projectId: str(body.projectId, /^[0-9a-f-]{36}$/, "projectId"),
+      env: str(body.env, SLUG_RE, "env"),
+      writes,
+    });
+  }),
+);
+
+route(
+  "POST",
+  "/v1/inventory",
+  signed(async (ctx, { device, body }) => {
+    if (typeof body.data !== "string" || body.data.length > 256 * 1024) throw bad("invalid inventory");
+    await ctx.runMutation(internal.vault.putInventory, { by: device._id, data: body.data });
+  }),
+);
+
+route("GET", "/v1/inventory", signed(async (ctx) => ctx.runQuery(internal.vault.listInventory, {})));
+
+route(
+  "GET",
+  "/v1/audit",
+  signed(async (ctx, { url }) => ctx.runQuery(internal.vault.listAudit, { limit: Number(url.searchParams.get("limit") ?? 50) || 50 })),
+);
+
+export default http;

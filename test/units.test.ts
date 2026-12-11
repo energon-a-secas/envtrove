@@ -1,0 +1,94 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { parseDotenv, serializeDotenv } from "../src/core/dotenv";
+import { parseSchema, parseExample } from "../src/scan/schema";
+import { scanCode, scanDeployConfig } from "../src/scan/code";
+import { findLeaks } from "../src/commands/guard";
+import * as c from "../src/core/crypto";
+import { expandPath, isInside } from "../src/core/paths";
+
+describe("dotenv", () => {
+  it("parses the usual forms", () => {
+    const m = parseDotenv(`# c\nexport A=1\nB = two words # note\nC="x\\ny \\"q\\" \\$HOME"\nD='lit $X'\nE="multi\nline"\nbad line\n`);
+    expect(Object.fromEntries(m)).toEqual({ A: "1", B: "two words", C: 'x\ny "q" $HOME', D: "lit $X", E: "multi\nline" });
+  });
+  it("round-trips awkward values", () => {
+    const vals = new Map([["A", "plain"], ["B", 'q"uo\\te $x\nnl # hash'], ["C", ""], ["D", "a=b"]]);
+    expect(parseDotenv(serializeDotenv(vals, "hdr"))).toEqual(vals);
+  });
+});
+
+describe("schema", () => {
+  it("reads Varlock decorators and root defaults", () => {
+    const d = parseSchema(`# @defaultRequired=false @defaultSensitive=true\n# ---\n# @required\nAPI_KEY=\n# @public\nPUBLIC_URL=https://x\nOPTIONAL=\n`);
+    expect(d.map((x) => [x.name, x.required, x.sensitive])).toEqual([
+      ["API_KEY", true, true],
+      ["PUBLIC_URL", false, false],
+      ["OPTIONAL", false, true],
+    ]);
+  });
+  it("infers required when no value is given and no default is set", () => {
+    const d = parseSchema(`NEEDED=\nHAS_DEFAULT=3000\n# @optional\nOPT=\n`);
+    expect(d.map((x) => [x.name, x.required])).toEqual([["NEEDED", true], ["HAS_DEFAULT", false], ["OPT", false]]);
+  });
+  it("treats example files as required names", () => {
+    expect(parseExample("A=\nB=x\n", ".env.example").map((x) => x.name)).toEqual(["A", "B"]);
+  });
+});
+
+describe("code scan", () => {
+  it("finds env reads across languages and skips ambient names", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scan-"));
+    fs.writeFileSync(path.join(dir, "a.ts"), "process.env.A_ONE; process.env['A_TWO']; import.meta.env.VITE_X; process.env.NODE_ENV");
+    fs.writeFileSync(path.join(dir, "b.py"), "os.environ['PY_A']; os.getenv('PY_B'); os.environ.get(\"PY_C\")");
+    fs.writeFileSync(path.join(dir, "c.go"), 'os.Getenv("GO_A")');
+    fs.mkdirSync(path.join(dir, "node_modules"));
+    fs.writeFileSync(path.join(dir, "node_modules", "x.js"), "process.env.IGNORED");
+    expect([...scanCode(dir)].sort()).toEqual(["A_ONE", "A_TWO", "GO_A", "PY_A", "PY_B", "PY_C", "VITE_X"]);
+  });
+  it("reads deploy config", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "deploy-"));
+    fs.writeFileSync(path.join(dir, "netlify.toml"), '[build.environment]\nNODE_VERSION="20"\n[context.production.environment]\nAPI_BASE="x"\n');
+    fs.mkdirSync(path.join(dir, ".github", "workflows"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".github", "workflows", "ci.yml"), "env:\n  T: ${{ secrets.DEPLOY_TOKEN }}\n  G: ${{ secrets.GITHUB_TOKEN }}\n");
+    expect([...scanDeployConfig(dir)].sort()).toEqual(["API_BASE", "DEPLOY_TOKEN", "NODE_VERSION"]);
+  });
+});
+
+describe("guard", () => {
+  it("reports file and line, and ignores short values", () => {
+    const leaks = findLeaks([{ file: "a.js", text: "x\ny = 'longsecretvalue'\nport=3000" }], [
+      { name: "S", value: "longsecretvalue", source: ".env" },
+      { name: "PORT", value: "3000", source: ".env" },
+    ]);
+    expect(leaks).toEqual([{ file: "a.js", line: 2, name: "S", source: ".env" }]);
+  });
+});
+
+describe("crypto", () => {
+  it("binds values to their slot", async () => {
+    await c.ready();
+    const k = c.generateKey();
+    const ct = c.encryptValue(k, "v", "p", "dev", "A", 1);
+    expect(c.decryptValue(k, ct, "p", "dev", "A", 1)).toBe("v");
+    expect(() => c.decryptValue(k, ct, "p", "dev", "A", 2)).toThrow();
+    expect(() => c.decryptValue(k, ct, "p", "prod", "A", 1)).toThrow();
+    expect(() => c.decryptValue(k, ct, "p", "dev", "B", 1)).toThrow();
+  });
+  it("derives the same auth key from the same account key", async () => {
+    await c.ready();
+    const k = c.generateKey();
+    expect(c.accountAuthKeys(k).pub).toBe(c.accountAuthKeys(new Uint8Array(k)).pub);
+    expect(c.fingerprint(c.fingerprintKey(k), "x")).not.toBe(c.fingerprint(c.fingerprintKey(c.generateKey()), "x"));
+  });
+});
+
+describe("paths", () => {
+  it("expands ~ and checks containment", () => {
+    expect(expandPath("~/x")).toBe(path.join(os.homedir(), "x"));
+    expect(isInside("/a/b", "/a/b/c")).toBe(true);
+    expect(isInside("/a/b", "/a/bc")).toBe(false);
+  });
+});

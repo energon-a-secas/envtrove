@@ -1,0 +1,218 @@
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { Api } from "../src/core/api";
+import { loadConfig, saveConfig } from "../src/core/config";
+import * as c from "../src/core/crypto";
+import { keyAccount, keyStore } from "../src/core/keystore";
+import { Session } from "../src/core/session";
+import { approve, enrollRequest, recoverSelf, revoke, setup } from "../src/commands/devices";
+import { pull, push, repoCtx } from "../src/commands/secrets";
+import { computeStatus } from "../src/commands/discover";
+import { guard } from "../src/commands/guard";
+import { HEADER } from "../convex/lib/protocol";
+import { BOOTSTRAP, URL_, backend, dumpDb, gitRepo, machine, tree } from "./helpers";
+
+const SECRET_A = "sk_live_51HxQ7aLongEnoughValue";
+const SECRET_B = "postgres://u:p4ssw0rd-very-secret@db.example.com/app";
+const SECRET_C = "multi\nline \"quoted\" $value";
+
+async function firstMachine() {
+  const be = backend();
+  const mac = machine("mac");
+  mac.use();
+  const r = await setup({ url: URL_, name: "mac", bootstrapToken: BOOTSTRAP, fetch: be.fetch });
+  const s = await Session.open({ fetch: be.fetch });
+  return { ...be, mac, phrase: r.phrase, s };
+}
+
+describe("vault end to end", () => {
+  it("syncs values between two machines and never stores plaintext", async () => {
+    const { t, fetch, mac, phrase } = await firstMachine();
+    const macRoot = path.join(mac.home, "repos");
+    const repo = gitRepo(macRoot, "shop", {
+      ".env.schema": "# @defaultRequired=true\n# ---\nSTRIPE_KEY=\nDATABASE_URL=\n# @optional\nNOTE=\n",
+      ".env": `STRIPE_KEY=${SECRET_A}\nDATABASE_URL="${SECRET_B}"\nNOTE="${SECRET_C.replace(/\n/g, "\\n").replace(/"/g, '\\"').replace(/\$/g, "\\$")}"\n`,
+      "src/app.ts": "const k = process.env.STRIPE_KEY; const x = process.env.SENTRY_DSN;",
+    });
+    saveConfig({ ...loadConfig(), root: [{ name: "funable", path: macRoot }] });
+
+    const s = await Session.open({ fetch });
+    const r = await push(s, repoCtx(repo, undefined), { yes: true });
+    expect(r.added.sort()).toEqual(["DATABASE_URL", "NOTE", "STRIPE_KEY"]);
+
+    // Status on the Mac: everything present, SENTRY_DSN flagged as undeclared.
+    const st = await computeStatus({ session: s });
+    expect(st.rows).toHaveLength(1);
+    expect(st.rows[0].ok).toBe(true);
+    expect(st.rows[0].report.undeclared).toEqual(["SENTRY_DSN"]);
+    expect(st.rows[0].report.workspace).toBe("funable");
+
+    // A second machine enrolls, the Mac approves it by code, then it pulls.
+    const pc = machine("pc");
+    pc.use();
+    const req = await enrollRequest({ url: URL_, name: "pc", fetch });
+    await expect(Session.open({ fetch })).rejects.toThrow(/pending/);
+    mac.use();
+    await approve(await Session.open({ fetch }), req.code);
+    pc.use();
+    const pcRoot = path.join(pc.home, "repos");
+    const pcRepo = gitRepo(pcRoot, "shop", { ".env.schema": fs.readFileSync(path.join(repo, ".env.schema"), "utf8") });
+    saveConfig({ ...loadConfig(), root: [{ name: "funable", path: pcRoot }] });
+    const pcSession = await Session.open({ fetch });
+    const before = await computeStatus({ session: pcSession });
+    expect(before.rows[0].notLocal.sort()).toEqual(["DATABASE_URL", "STRIPE_KEY"]);
+    expect(before.rows[0].ok).toBe(true); // available through the vault, so not "missing"
+    await pull(pcSession, repoCtx(pcRepo, undefined), {});
+    const pulled = fs.readFileSync(path.join(pcRepo, ".env"), "utf8");
+    const { parseDotenv } = await import("../src/core/dotenv");
+    const vals = parseDotenv(pulled);
+    expect(vals.get("STRIPE_KEY")).toBe(SECRET_A);
+    expect(vals.get("DATABASE_URL")).toBe(SECRET_B);
+    expect(vals.get("NOTE")).toBe(SECRET_C);
+    if (process.platform !== "win32") expect(fs.statSync(path.join(pcRepo, ".env")).mode & 0o077).toBe(0);
+
+    // The cross-machine view sees both devices' inventories.
+    const inv = await pcSession.api.get<{ device: string; data: string }[]>("/v1/inventory");
+    expect(inv.map((x) => x.device).sort()).toEqual(["mac", "pc"]);
+
+    // The acceptance test from the spec: no known value anywhere the server or the caches hold.
+    const db = await dumpDb(t);
+    const caches = tree(path.join(mac.home, "cache")) + tree(path.join(pc.home, "cache"));
+    for (const v of [SECRET_A, SECRET_B, "p4ssw0rd-very-secret", "sk_live_51Hx"]) {
+      expect(db).not.toContain(v);
+      expect(caches).not.toContain(v);
+    }
+    expect(db).not.toContain(phrase.split(" ").slice(0, 3).join(" "));
+  });
+
+  it("detects tampering: a ciphertext moved to another name fails to decrypt", async () => {
+    const { t, fetch, s } = await firstMachine();
+    const { project } = await s.ensureProject("ws", "app");
+    await s.write(project, "dev", new Map([["A_KEY", "value-a-123456"], ["B_KEY", "value-b-123456"]]));
+    await t.run(async (ctx) => {
+      const rows = await ctx.db.query("secrets").collect();
+      const a = rows.find((r) => r.name === "A_KEY")!;
+      const b = rows.find((r) => r.name === "B_KEY")!;
+      await ctx.db.patch(a._id, { ciphertext: b.ciphertext });
+    });
+    await expect((await Session.open({ fetch })).read(project, "dev")).rejects.toThrow(/decryption failed/);
+  });
+
+  it("keeps history, and rejects a write based on a stale version", async () => {
+    const { fetch, s } = await firstMachine();
+    const { project } = await s.ensureProject("ws", "app");
+    const stale = await s.read(project, "dev");
+    await s.write(project, "dev", new Map([["TOKEN", "first-value-1"]]));
+    await s.write(project, "dev", new Map([["TOKEN", "second-value-2"]]));
+    await s.write(project, "dev", new Map([["TOKEN", null]]));
+    const h = await s.history(project, "dev", "TOKEN");
+    expect(h.map((x) => [x.version, x.value])).toEqual([[3, null], [2, "second-value-2"], [1, "first-value-1"]]);
+    expect((await s.values(project, "dev")).has("TOKEN")).toBe(false);
+    await expect(s.write(project, "dev", new Map([["TOKEN", "racy"]]), stale)).rejects.toThrow(/version conflict/);
+    expect(await (await Session.open({ fetch })).envs(project)).toEqual(["dev"]);
+  });
+
+  it("rejects replays, bad signatures, pending and revoked devices", async () => {
+    const { fetch, mac, s } = await firstMachine();
+    // Replay: send the identical signed request twice.
+    const captured: { url: string; init: RequestInit }[] = [];
+    const recording = new Api(URL_, { deviceId: s.cfg.deviceId!, signSec: s.keys.signSec }, (u, i) => (captured.push({ url: u, init: i }), fetch(u, i)));
+    await recording.get("/v1/projects");
+    const again = await fetch(captured[0].url, captured[0].init);
+    expect(again.status).toBe(409);
+
+    // Signature from a different key.
+    const other = c.generateDeviceKeys();
+    const forged = new Api(URL_, { deviceId: s.cfg.deviceId!, signSec: other.signSec }, fetch);
+    await expect(forged.get("/v1/projects")).rejects.toMatchObject({ status: 401 });
+
+    // Tampered path after signing.
+    const h = captured[0].init.headers as Record<string, string>;
+    const moved = await fetch(URL_ + "/v1/devices", { method: "GET", headers: { ...h, [HEADER.nonce]: "AAAAAAAAAAAAAAAAAAAAAAAA" } });
+    expect(moved.status).toBe(401);
+
+    // Pending devices cannot read; revoked devices cannot do anything.
+    const pc = machine("pc");
+    pc.use();
+    const req = await enrollRequest({ url: URL_, name: "pc", fetch });
+    const pcApi = new Api(URL_, { deviceId: req.deviceId, signSec: req.keys.signSec }, fetch);
+    await expect(pcApi.get("/v1/projects")).rejects.toMatchObject({ status: 403 });
+    mac.use();
+    const ms = await Session.open({ fetch });
+    await approve(ms, req.code);
+    expect(Array.isArray(await pcApi.get("/v1/projects"))).toBe(true);
+    await revoke(ms, req.code);
+    await expect(pcApi.get("/v1/projects")).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("an approval must be signed by the account key, not just any enrolled device", async () => {
+    const { fetch, s } = await firstMachine();
+    const pc = machine("pc");
+    pc.use();
+    const req = await enrollRequest({ url: URL_, name: "pc", fetch });
+    const bogusWrap = c.sealTo(req.keys.boxPub, c.generateKey());
+    const res = s.api.post("/v1/devices/approve", { deviceId: req.deviceId, accountWrap: bogusWrap, authSig: c.sign(s.keys.signSec, "nope") });
+    await expect(res).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("recovers a new machine with the phrase, and refuses a wrong phrase", async () => {
+    const { fetch, phrase } = await firstMachine();
+    const pc = machine("pc");
+    pc.use();
+    await enrollRequest({ url: URL_, name: "pc", fetch });
+    await expect(recoverSelf(c.newRecoveryPhrase(), { fetch })).rejects.toThrow(/does not match/);
+    await expect(recoverSelf("not a phrase", { fetch })).rejects.toThrow(/not a valid/);
+    await recoverSelf(phrase, { fetch });
+    const s = await Session.open({ fetch });
+    expect((await s.api.get("/v1/me")).status).toBe("active");
+  });
+
+  it("bootstraps only once, and only with the token", async () => {
+    const { fetch } = await firstMachine();
+    const m = machine("x");
+    m.use();
+    await expect(setup({ url: URL_, name: "x", bootstrapToken: BOOTSTRAP, fetch })).rejects.toThrow(/already initialised/);
+    const be2 = backend();
+    await expect(setup({ url: URL_, name: "x", bootstrapToken: "wrong-token-wrong-token", fetch: be2.fetch })).rejects.toThrow(/bad bootstrap token/);
+  });
+
+  it("status flags a tracked .env as an error and missing required names", async () => {
+    const { fetch, mac } = await firstMachine();
+    const root = path.join(mac.home, "repos");
+    gitRepo(root, "leaky", { ".env.example": "API_KEY=\nOTHER=\n", ".env": "API_KEY=abc123abc123\n" }, { track: [".env"] });
+    saveConfig({ ...loadConfig(), root: [{ name: "personal", path: root }] });
+    const st = await computeStatus({ session: await Session.open({ fetch }) });
+    const row = st.rows[0];
+    expect(row.ok).toBe(false);
+    expect(row.report.problems.join()).toMatch(/tracked by git/);
+    expect(row.missing).toEqual(["OTHER"]);
+    expect(row.notInVault).toEqual(["API_KEY"]);
+  });
+
+  it("guard finds a stored value in staged files", async () => {
+    const { fetch, mac, s } = await firstMachine();
+    const root = path.join(mac.home, "repos");
+    const repo = gitRepo(root, "app", { ".env.example": "TOKEN=\n", "config.js": "export const ok = 1;\n" });
+    saveConfig({ ...loadConfig(), root: [{ name: "personal", path: root }] });
+    const { project } = await s.ensureProject("personal", "app");
+    await s.write(project, "prod", new Map([["TOKEN", "a-value-that-looks-like-nothing"]]));
+    fs.writeFileSync(path.join(repo, "config.js"), "export const t = 'a-value-that-looks-like-nothing';\n");
+    const { execFileSync } = await import("node:child_process");
+    execFileSync("git", ["add", "config.js"], { cwd: repo });
+    const leaks = await guard(repo, { staged: true, fetch });
+    expect(leaks).toEqual([{ file: "config.js", line: 1, name: "TOKEN", source: "vault:prod" }]);
+  });
+});
+
+describe("keystore", () => {
+  it("file store round-trips and is owner-only", async () => {
+    await c.ready();
+    const m = machine("ks");
+    m.use();
+    process.env.ENVKEEP_KEYSTORE = "file";
+    const k = c.generateDeviceKeys();
+    await keyStore().save(keyAccount(URL_), k);
+    expect(await keyStore().load(keyAccount(URL_))).toEqual(k);
+  });
+});

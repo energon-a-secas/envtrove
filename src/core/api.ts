@@ -1,0 +1,54 @@
+import { HEADER, signingString } from "../../convex/lib/protocol.js";
+import { randomNonce, sign } from "./crypto.js";
+
+export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export interface Signer {
+  deviceId: string;
+  signSec: string;
+}
+
+/** Talks to the Convex HTTP actions. Signs every request when it has a device identity. */
+export class Api {
+  constructor(public baseUrl: string, private signer?: Signer, private fetchImpl: Fetch = (u, i) => fetch(u, i)) {
+    this.baseUrl = baseUrl.replace(/\/+$/, "");
+  }
+
+  withSigner(signer: Signer): Api {
+    return new Api(this.baseUrl, signer, this.fetchImpl);
+  }
+
+  async call<T = any>(method: "GET" | "POST", pathAndQuery: string, body?: unknown): Promise<T> {
+    const text = body === undefined ? "" : JSON.stringify(body);
+    const headers: Record<string, string> = {};
+    if (text) headers["content-type"] = "application/json";
+    if (this.signer) {
+      const ts = String(Date.now());
+      const nonce = randomNonce();
+      headers[HEADER.device] = this.signer.deviceId;
+      headers[HEADER.ts] = ts;
+      headers[HEADER.nonce] = nonce;
+      headers[HEADER.sig] = sign(this.signer.signSec, signingString(method, pathAndQuery, ts, nonce, text));
+    }
+    let res: Response;
+    try {
+      res = await this.fetchImpl(this.baseUrl + pathAndQuery, { method, headers, body: text || undefined });
+    } catch (e) {
+      throw new ApiError(0, `cannot reach ${this.baseUrl} (${(e as Error).message})`);
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new ApiError(res.status, (data as any).error ?? `HTTP ${res.status}`);
+    return data as T;
+  }
+
+  get = <T = any>(p: string) => this.call<T>("GET", p);
+  post = <T = any>(p: string, body: unknown) => this.call<T>("POST", p, body);
+}
+
+export const q = (params: Record<string, string>) => "?" + new URLSearchParams(params).toString();

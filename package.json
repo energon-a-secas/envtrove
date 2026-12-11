@@ -1,0 +1,41 @@
+{
+  "name": "envkeep",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Zero-knowledge .env manager: a CLI that encrypts on your devices and a Convex vault that only stores ciphertext",
+  "type": "module",
+  "bin": {
+    "envkeep": "dist/envkeep.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "convex:dev": "convex dev",
+    "envkeep": "tsx src/cli.ts",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@napi-rs/keyring": "^2.1.2",
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
+    "@scure/bip39": "^2.5.0",
+    "commander": "^15.1.0",
+    "convex": "^1.51.2",
+    "libsodium-wrappers-sumo": "^0.8.4",
+    "smol-toml": "^1.9.1"
+  },
+  "devDependencies": {
+    "@edge-runtime/vm": "^5.0.0",
+    "@types/libsodium-wrappers-sumo": "^0.7.8",
+    "@types/node": "^26.6.12",
+    "convex-test": "^0.0.76",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

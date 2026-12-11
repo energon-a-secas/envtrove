@@ -1,0 +1,130 @@
+// An unlocked vault on this machine: device keys from the keychain, account key unwrapped from
+// the server's sealed copy. Nothing here writes plaintext to disk.
+import { Api, q, type Fetch } from "./api.js";
+import { loadConfig, type Config } from "./config.js";
+import * as c from "./crypto.js";
+import { keyAccount, keyStore } from "./keystore.js";
+
+export interface Project {
+  projectId: string;
+  workspace: string;
+  name: string;
+  wrappedKey: string;
+}
+
+export interface SecretSlot {
+  name: string;
+  version: number;
+  value: string | null; // null = deleted
+  createdAt: number;
+}
+
+export class Session {
+  private projectKeys = new Map<string, Uint8Array>();
+  private projectsCache?: Project[];
+
+  constructor(
+    public cfg: Config,
+    public api: Api,
+    public keys: c.DeviceKeys,
+    public accountKey: Uint8Array,
+  ) {}
+
+  static async open(opts: { fetch?: Fetch; cfg?: Config } = {}): Promise<Session> {
+    await c.ready();
+    const cfg = opts.cfg ?? loadConfig();
+    if (!cfg.url || !cfg.deviceId) throw new Error("this machine is not set up yet: run `envkeep setup` (first machine) or `envkeep enroll`");
+    const keys = await keyStore().load(keyAccount(cfg.url));
+    if (!keys) throw new Error("device keys are missing from the keychain; enroll this machine again with `envkeep enroll`");
+    const api = new Api(cfg.url, { deviceId: cfg.deviceId, signSec: keys.signSec }, opts.fetch);
+    const me = await api.get<{ status: string; accountWrap?: string }>("/v1/me");
+    if (me.status !== "active" || !me.accountWrap) throw new Error(`this device is ${me.status}; approve it from another device or with \`envkeep recover\``);
+    return new Session(cfg, api, keys, c.openSealed(keys, me.accountWrap));
+  }
+
+  get fingerprintKey() {
+    return c.fingerprintKey(this.accountKey);
+  }
+
+  async projects(refresh = false): Promise<Project[]> {
+    if (!this.projectsCache || refresh) this.projectsCache = await this.api.get<Project[]>("/v1/projects");
+    return this.projectsCache;
+  }
+
+  async findProject(workspace: string, name: string): Promise<Project | undefined> {
+    return (await this.projects()).find((p) => p.workspace === workspace && p.name === name);
+  }
+
+  async ensureProject(workspace: string, name: string): Promise<{ project: Project; created: boolean }> {
+    const existing = await this.findProject(workspace, name);
+    if (existing) return { project: existing, created: false };
+    const projectId = c.randomId();
+    const key = c.generateKey();
+    const wrappedKey = c.aeadEncrypt(this.accountKey, key, c.aad.projectKey(projectId, workspace, name));
+    await this.api.post("/v1/projects", { projectId, workspace, name, wrappedKey });
+    this.projectKeys.set(projectId, key);
+    const project = { projectId, workspace, name, wrappedKey };
+    this.projectsCache?.push(project);
+    return { project, created: true };
+  }
+
+  projectKey(p: Project): Uint8Array {
+    let k = this.projectKeys.get(p.projectId);
+    if (!k) {
+      k = c.aeadDecrypt(this.accountKey, p.wrappedKey, c.aad.projectKey(p.projectId, p.workspace, p.name));
+      this.projectKeys.set(p.projectId, k);
+    }
+    return k;
+  }
+
+  async envs(p: Project): Promise<string[]> {
+    return this.api.get<string[]>("/v1/envs" + q({ projectId: p.projectId }));
+  }
+
+  /** Latest value of every variable in one environment, decrypted in memory. Deleted ones are left out. */
+  async read(p: Project, env: string): Promise<Map<string, SecretSlot>> {
+    const rows = await this.api.get<{ name: string; version: number; ciphertext: string | null; createdAt: number }[]>(
+      "/v1/secrets" + q({ projectId: p.projectId, env }),
+    );
+    const key = this.projectKey(p);
+    const out = new Map<string, SecretSlot>();
+    for (const r of rows) {
+      const value = r.ciphertext === null ? null : c.decryptValue(key, r.ciphertext, p.projectId, env, r.name, r.version);
+      out.set(r.name, { name: r.name, version: r.version, value, createdAt: r.createdAt });
+    }
+    return out;
+  }
+
+  async values(p: Project, env: string): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    for (const [k, slot] of await this.read(p, env)) if (slot.value !== null) out.set(k, slot.value);
+    return out;
+  }
+
+  /** Writes changes as new versions. `null` deletes. Fails as a whole on a version conflict. */
+  async write(p: Project, env: string, changes: Map<string, string | null>, current?: Map<string, SecretSlot>): Promise<number> {
+    if (changes.size === 0) return 0;
+    const cur = current ?? (await this.read(p, env));
+    const key = this.projectKey(p);
+    const writes = [...changes].map(([name, value]) => {
+      const version = (cur.get(name)?.version ?? 0) + 1;
+      return { name, version, ciphertext: value === null ? null : c.encryptValue(key, value, p.projectId, env, name, version) };
+    });
+    for (let i = 0; i < writes.length; i += 500)
+      await this.api.post("/v1/secrets", { projectId: p.projectId, env, writes: writes.slice(i, i + 500) });
+    return writes.length;
+  }
+
+  async history(p: Project, env: string, name: string) {
+    const rows = await this.api.get<{ version: number; ciphertext: string | null; createdAt: number; deviceId: string }[]>(
+      "/v1/history" + q({ projectId: p.projectId, env, name }),
+    );
+    const key = this.projectKey(p);
+    return rows
+      .sort((a, b) => b.version - a.version)
+      .map((r) => ({
+        ...r,
+        value: r.ciphertext === null ? null : c.decryptValue(key, r.ciphertext, p.projectId, env, name, r.version),
+      }));
+  }
+}
