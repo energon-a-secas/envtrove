@@ -9,7 +9,8 @@ import { cacheDir } from "../core/paths.js";
 import { findRepoRoot, git, resolveLink } from "../core/repo.js";
 import { Session } from "../core/session.js";
 import { ago, err, out, table } from "../core/ui.js";
-import { scanAll, toInventory, type Inventory, type RepoReport } from "../scan/discover.js";
+import { scanAll, toInventory, type RepoReport } from "../scan/discover.js";
+import { parseRemote, saveInventory } from "../core/inventory.js";
 
 export interface RepoStatus {
   report: RepoReport;
@@ -49,15 +50,12 @@ export async function computeStatus(opts: { offline?: boolean; env?: string; onl
     const drift = vaultVals ? [...r.local].filter(([k, v]) => vaultVals!.has(k) && vaultVals!.get(k) !== v).map(([k]) => k) : [];
     rows.push({ report: r, env, inVault: vault ? vault.size > 0 : null, required, vault, missing, notLocal, notInVault, drift, ok: missing.length === 0 && r.problems.length === 0 });
   }
-  const inv = toInventory(reports, s ? (v) => c.fingerprint(s!.fingerprintKey, v) : undefined);
-  writeCache(toInventory(reports)); // the local cache never holds fingerprints either
-  if (s && !opts.only) await s.api.post("/v1/inventory", { data: JSON.stringify(inv) });
+  if (!opts.only) {
+    // The local cache never holds fingerprints; the vault copy does (keyed, so not guessable).
+    const withFp = s ? toInventory(reports, (v) => c.fingerprint(s!.fingerprintKey, v)).repos : undefined;
+    await saveInventory("repos", toInventory(reports).repos, s, withFp);
+  }
   return { rows, session: s };
-}
-
-function writeCache(inv: Inventory) {
-  fs.mkdirSync(cacheDir(), { recursive: true });
-  fs.writeFileSync(path.join(cacheDir(), "inventory.json"), JSON.stringify(inv, null, 2));
 }
 
 const list = (xs: string[], max = 4) => (xs.length <= max ? xs.join(", ") : `${xs.slice(0, max).join(", ")} +${xs.length - max}`);
@@ -165,12 +163,13 @@ export function register(program: Command) {
       const s = await Session.open();
       const rows = await s.api.get<{ device: string; reportedAt: number; data: string }[]>("/v1/inventory");
       for (const d of rows) {
-        const inv = JSON.parse(d.data) as Inventory;
-        out(`${d.device}  (scanned ${ago(d.reportedAt)}, ${inv.repos.length} repos)`);
+        const inv = parseRemote(d.data);
+        const repos = inv.repos?.items ?? [];
+        out(`${d.device}  (reported ${ago(d.reportedAt)}, ${repos.length} repos, ${inv.files?.items.length ?? 0} env files)`);
         let any = false;
-        for (const r of inv.repos) {
-          const have = new Set(r.localFiles.flatMap((f) => f.names));
-          const gaps = r.declared.filter((x) => x.required && !have.has(x.name)).map((x) => x.name);
+        for (const r of repos) {
+          const have = new Set<string>(r.localFiles.flatMap((f: { names: string[] }) => f.names));
+          const gaps = r.declared.filter((x: { required: boolean; name: string }) => x.required && !have.has(x.name)).map((x: { name: string }) => x.name);
           if (gaps.length || r.problems.length) {
             any = true;
             out(`  ${r.root}/${r.rel}: ${[gaps.length ? `no local ${list(gaps)}` : "", ...r.problems].filter(Boolean).join("; ")}`);

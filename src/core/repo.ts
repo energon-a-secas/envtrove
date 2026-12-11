@@ -11,6 +11,7 @@ export interface RepoLink {
   workspace: string;
   project: string;
   env?: string;
+  sync?: unknown[];
 }
 
 export function findRepoRoot(start = process.cwd()): string | null {
