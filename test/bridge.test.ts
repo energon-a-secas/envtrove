@@ -1,0 +1,223 @@
+// The desktop app's bridge: every operation against the in-process backend, the line protocol
+// through a real child process, and the rule that no result but `reveal` carries a value.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { describe, expect, it } from "vitest";
+import { handle } from "../src/app/bridge";
+import { RelayStore, parseKeys } from "../src/app/relay";
+import { generateDeviceKeys, ready } from "../src/core/crypto";
+import { saveConfig } from "../src/core/config";
+import { BOOTSTRAP, URL_, backend, dumpDb, gitRepo, machine } from "./helpers";
+
+const SECRET = "sk_live_bridge_value_0123456789";
+const SECRET2 = "sk_live_bridge_second_9876543210";
+
+describe("bridge operations", () => {
+  it("sets up, browses, reveals, pulls, restores, enrolls and revokes, with values only in reveal", async () => {
+    const { t, fetch } = backend();
+    const ctx = { fetch };
+    const results: string[] = [];
+    const call = async (op: string, args: Record<string, unknown> = {}) => {
+      const r = await handle({ op, args }, ctx);
+      if (op !== "reveal") results.push(JSON.stringify(r));
+      return r;
+    };
+    const ok = async (op: string, args: Record<string, unknown> = {}) => {
+      const r = await call(op, args);
+      if (!r.ok) throw new Error(`${op}: ${r.error}`);
+      return r.data as any;
+    };
+
+    const a = machine("bridge-a");
+    a.use();
+    expect(await ok("state")).toEqual({ status: "none" });
+    expect(await call("projects")).toMatchObject({ ok: false, code: "not-set-up" });
+
+    const made = await ok("setup", { url: URL_, bootstrapToken: BOOTSTRAP, name: "mac" });
+    expect(made.phrase.split(" ")).toHaveLength(24);
+    results.pop(); // the phrase is meant to be shown once; it is not a value
+    expect(await call("setup", { url: URL_, bootstrapToken: BOOTSTRAP })).toMatchObject({ ok: false, code: "bad-request" });
+    expect(await ok("state")).toMatchObject({ status: "active", deviceName: "mac" });
+
+    const set1 = await ok("set", { workspace: "personal", project: "shop", env: "dev", name: "STRIPE_KEY", value: SECRET });
+    expect(set1).toMatchObject({ version: 1, createdProject: true });
+    await ok("set", { projectId: set1.projectId, env: "dev", name: "STRIPE_KEY", value: SECRET2 });
+    await ok("set", { projectId: set1.projectId, env: "dev", name: "PORT", value: "3000" });
+    expect(await call("set", { projectId: set1.projectId, env: "dev", name: "1BAD", value: "x" })).toMatchObject({ ok: false, code: "bad-request" });
+
+    const projects = await ok("projects");
+    expect(projects).toEqual([{ projectId: set1.projectId, workspace: "personal", name: "shop" }]);
+    expect(await ok("envs", { projectId: set1.projectId })).toEqual(["dev"]);
+    const vars = await ok("variables", { projectId: set1.projectId, env: "dev" });
+    expect(vars.map((v: any) => [v.name, v.version])).toEqual([["PORT", 1], ["STRIPE_KEY", 2]]);
+    expect(Object.keys(vars[0]).sort()).toEqual(["createdAt", "name", "version"]);
+
+    expect(await handle({ op: "reveal", args: { projectId: set1.projectId, env: "dev", name: "STRIPE_KEY" } }, ctx)).toEqual({ ok: true, data: { value: SECRET2 } });
+
+    const hist = await ok("history", { projectId: set1.projectId, env: "dev", name: "STRIPE_KEY" });
+    expect(hist.map((h: any) => h.version)).toEqual([2, 1]);
+    expect(hist[0].fingerprint).toMatch(/^[0-9a-f]{12}$/);
+    expect(hist[0].fingerprint).not.toBe(hist[1].fingerprint);
+    await ok("restore", { projectId: set1.projectId, env: "dev", name: "STRIPE_KEY", version: 1 });
+    expect(await handle({ op: "reveal", args: { projectId: set1.projectId, env: "dev", name: "STRIPE_KEY" } }, ctx)).toMatchObject({ data: { value: SECRET } });
+
+    // Pull into a git-ignored .env inside a repo, then into a folder outside any repo.
+    const repo = gitRepo(a.home, "shop", {}, { ignore: [".env"] });
+    const sub = path.join(repo, "app");
+    fs.mkdirSync(sub);
+    expect(await ok("linkFor", { dir: repo })).toMatchObject({ repo, project: "shop" });
+    const pulled = await ok("pull", { projectId: set1.projectId, env: "dev", dir: repo });
+    expect(pulled).toMatchObject({ count: 2, inRepo: true });
+    expect(fs.readFileSync(path.join(repo, ".env"), "utf8")).toContain(`STRIPE_KEY=${SECRET}`);
+    if (process.platform !== "win32") expect(fs.statSync(path.join(repo, ".env")).mode & 0o777).toBe(0o600);
+    expect(await call("pull", { projectId: set1.projectId, env: "dev", dir: sub, file: ".env.local" })).toMatchObject({ ok: false, code: "not-ignored" });
+    // A tracked .env is refused, and on a file system that ignores case so is `.ENV`, its other spelling.
+    const tracked = gitRepo(a.home, "tracked", { ".env": "OLD=1\n" }, { ignore: [], track: [".env"] });
+    expect(await call("pull", { projectId: set1.projectId, env: "dev", dir: tracked })).toMatchObject({ ok: false, code: "tracked" });
+    if (process.platform !== "linux") {
+      expect(await call("pull", { projectId: set1.projectId, env: "dev", dir: tracked, file: ".ENV", force: true })).toMatchObject({ ok: false, code: "tracked" });
+    }
+    expect(fs.readFileSync(path.join(tracked, ".env"), "utf8")).toBe("OLD=1\n");
+    // Rewriting a readable .env narrows it to the owner, and leaves no temporary file behind.
+    fs.writeFileSync(path.join(repo, ".env"), "STALE=1\n", { mode: 0o644 });
+    if (process.platform !== "win32") fs.chmodSync(path.join(repo, ".env"), 0o644);
+    await ok("pull", { projectId: set1.projectId, env: "dev", dir: repo });
+    if (process.platform !== "win32") expect(fs.statSync(path.join(repo, ".env")).mode & 0o777).toBe(0o600);
+    expect(fs.readdirSync(repo).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+    const loose = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-loose-"));
+    expect(await call("pull", { projectId: set1.projectId, env: "dev", dir: loose })).toMatchObject({ ok: false, code: "not-ignored" });
+    expect(await ok("pull", { projectId: set1.projectId, env: "dev", dir: loose, force: true })).toMatchObject({ count: 2, inRepo: false });
+    expect(await call("pull", { projectId: set1.projectId, env: "dev", dir: loose, file: "../escape" })).toMatchObject({ ok: false, code: "bad-request" });
+    expect(await call("pull", { projectId: set1.projectId, env: "dev", dir: "relative/dir" })).toMatchObject({ ok: false, code: "bad-request" });
+
+    // A second machine enrolls; the first approves it by its code; then revokes it.
+    const b = machine("bridge-b");
+    b.use();
+    const req = await ok("enroll", { url: URL_, name: "pc" });
+    expect(req.code).toMatch(/^[0-9A-F]{4}-[0-9A-F]{4}$/);
+    expect(await ok("state")).toMatchObject({ status: "pending", code: req.code });
+    expect(await call("projects")).toMatchObject({ ok: false, code: "not-approved" });
+    a.use();
+    const devs = await ok("devices");
+    expect(devs.map((d: any) => [d.name, d.status, d.current])).toEqual(expect.arrayContaining([["mac", "active", true], ["pc", "pending", false]]));
+    expect(await ok("approve", { code: req.code })).toEqual({ name: "pc" });
+    b.use();
+    expect(await ok("state")).toMatchObject({ status: "active" });
+    expect(await ok("variables", { projectId: set1.projectId, env: "dev" })).toHaveLength(2);
+    a.use();
+    expect(await call("revoke", { id: devs.find((d: any) => d.current).id })).toMatchObject({ ok: false, code: "bad-request" });
+    expect(await ok("revoke", { id: req.deviceId })).toEqual({ name: "pc" });
+    b.use();
+    expect(await ok("state")).toMatchObject({ status: "revoked" });
+
+    // Find, search and tidy report names to the vault and never values.
+    a.use();
+    gitRepo(a.home, "blog", { ".env": `TOKEN=${SECRET}\n` }, { ignore: [".env"] });
+    const found = await ok("find", { paths: [a.home] });
+    expect(found.reported).toBe(true);
+    expect(found.files.map((f: any) => f.name)).toEqual(expect.arrayContaining([".env"]));
+    expect((await ok("search", { pattern: "STRIPE*" })).rows.map((r: any) => r.name)).toEqual(["STRIPE_KEY"]);
+    expect((await ok("search", { pattern: "TOKEN", allMachines: true })).rows).toEqual([expect.objectContaining({ machine: "mac", name: "TOKEN" })]);
+    const tidied = await ok("tidy", { paths: [a.home] });
+    expect(tidied.findings.map((f: any) => f.kind)).toContain("shared-value");
+    expect((await ok("machines"))[0]).toMatchObject({ device: "mac" });
+
+    const all = results.join("\n") + (await dumpDb(t));
+    for (const v of [SECRET, SECRET2]) expect(all).not.toContain(v);
+  });
+
+  it("finds, searches and tidies with no vault, and refuses to scan from nowhere", async () => {
+    const m = machine("bridge-offline");
+    m.use();
+    const r = await handle({ op: "find", args: {} });
+    expect(r).toMatchObject({ ok: false, code: "bad-request" });
+    gitRepo(m.home, "api", { ".env": "DATABASE_URL=postgres://x\n", ".env.example": "DATABASE_URL=\n" }, { ignore: [".env"] });
+    await handle({ op: "rootsAdd", args: { name: "code", path: m.home } });
+    expect(((await handle({ op: "info" })) as any).data.roots).toEqual([expect.objectContaining({ name: "code", abs: m.home, exists: true })]);
+    const found = (await handle({ op: "find", args: {} })) as any;
+    expect(found).toMatchObject({ ok: true, data: { scope: "roots", reported: false } });
+    expect(found.data.files.find((f: any) => f.name === ".env")).toMatchObject({ env: "dev", names: ["DATABASE_URL"] });
+    expect(((await handle({ op: "search", args: { pattern: "/^database/" } })) as any).data.rows).toHaveLength(2);
+    expect(await handle({ op: "tidy", args: { offline: true } })).toMatchObject({ ok: true });
+    await handle({ op: "rootsRemove", args: { name: "code" } });
+    expect(((await handle({ op: "info" })) as any).data.roots).toEqual([]);
+    expect(await handle({ op: "nope" })).toMatchObject({ ok: false, code: "bad-request" });
+    expect(await handle({ op: "__proto__" })).toMatchObject({ ok: false, code: "bad-request" });
+  });
+});
+
+describe("keychain relay", () => {
+  it("stores the same JSON the CLI's keychain store does and parses it back", async () => {
+    await ready();
+    const keys = generateDeviceKeys();
+    const sent: any[] = [];
+    let stored: string | null = null;
+    const store = new RelayStore(async (msg) => {
+      sent.push(msg);
+      if (msg.action === "save") stored = msg.secret!;
+      if (msg.action === "remove") stored = null;
+      return { id: 0, ok: true, secret: msg.action === "load" ? stored : undefined };
+    });
+    expect(await store.load("device@x.convex.site")).toBeNull();
+    await store.save("device@x.convex.site", keys);
+    expect(stored).toBe(JSON.stringify(keys));
+    expect(await store.load("device@x.convex.site")).toEqual(keys);
+    await store.remove("device@x.convex.site");
+    expect(sent.map((m) => m.action)).toEqual(["load", "save", "load", "remove"]);
+    expect(() => parseKeys('{"signPub":"a"}')).toThrow(/signSec/);
+    const refusing = new RelayStore(async () => ({ id: 0, ok: false, error: "denied" }));
+    await expect(refusing.load("device@x")).rejects.toThrow("keychain: denied");
+  });
+});
+
+/** Runs the real entry point the way the app does: one request line, keychain answers, one result. */
+function runBridge(home: string, request: object, answer: (msg: any) => object | null = () => null) {
+  return new Promise<{ messages: any[]; code: number | null; stderr: string }>((resolve, reject) => {
+    const child = spawn(process.execPath, ["--import", "tsx", "src/app/main.ts"], {
+      env: { ...process.env, ENVTROVE_HOME: home, ENVTROVE_KEYSTORE: "" },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const messages: any[] = [];
+    let buf = "";
+    let stderr = "";
+    child.stderr.on("data", (d) => (stderr += d));
+    child.stdout.on("data", (d) => {
+      buf += d;
+      let i: number;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const msg = JSON.parse(buf.slice(0, i));
+        buf = buf.slice(i + 1);
+        messages.push(msg);
+        if (msg.t === "keys") child.stdin.write(JSON.stringify({ id: msg.id, ...(answer(msg) ?? { ok: true, secret: null }) }) + "\n");
+      }
+    });
+    child.on("error", reject);
+    child.on("close", (code) => resolve({ messages, code, stderr }));
+    child.stdin.write(JSON.stringify(request) + "\n");
+  });
+}
+
+describe("bridge line protocol", () => {
+  it("answers with one result line and nothing else on stdout", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-proc-"));
+    const r = await runBridge(home, { op: "state" });
+    expect(r.messages).toEqual([{ t: "result", ok: true, data: { status: "none" } }]);
+    expect(r.code).toBe(0);
+    const bad = await runBridge(home, { op: "find", args: { paths: ["not/absolute"] } });
+    expect(bad.messages).toEqual([{ t: "result", ok: false, error: "folders must be absolute paths", code: "bad-request" }]);
+    expect(bad.code).toBe(1);
+  });
+
+  it("asks the app for the device keys under the CLI's account name", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-proc-"));
+    process.env.ENVTROVE_HOME = home;
+    saveConfig({ url: "https://quiet-otter-123.convex.site", deviceId: "dev1", defaultEnv: "dev", root: [] });
+    const r = await runBridge(home, { op: "state" });
+    expect(r.messages[0]).toEqual({ t: "keys", id: 1, action: "load", account: "device@quiet-otter-123.convex.site" });
+    expect(r.messages[1]).toMatchObject({ t: "result", ok: true, data: { status: "no-keys", url: "https://quiet-otter-123.convex.site" } });
+    const refused = await runBridge(home, { op: "state" }, () => ({ ok: false, error: "user denied keychain access" }));
+    expect(refused.messages[1]).toMatchObject({ t: "result", ok: false, error: "keychain: user denied keychain access" });
+  });
+});

@@ -6,7 +6,8 @@ import path from "node:path";
 import type { DeviceKeys } from "./crypto.js";
 import { configDir } from "./paths.js";
 
-const SERVICE = "envtrove";
+/** Keychain service name. The desktop app uses the same one (desktop/src-tauri/src/keys.rs). */
+export const SERVICE = "envtrove";
 
 export interface KeyStore {
   kind: string;
@@ -55,7 +56,15 @@ class FileStore implements KeyStore {
   }
 }
 
+// The desktop app's bridge (src/app/) installs a store that asks the app, which holds the OS
+// keychain itself, under the same service and account names as KeyringStore.
+let installed: KeyStore | null = null;
+export function installKeyStore(store: KeyStore | null): void {
+  installed = store;
+}
+
 export function keyStore(): KeyStore {
+  if (installed) return installed;
   return process.env.ENVTROVE_KEYSTORE === "file" ? new FileStore() : new KeyringStore();
 }
 
