@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration "binaries": round 1 of Envtrove's Windows signing.
+
+  The release workflow (.github/workflows/release.yml) uploads a GitHub Actions artifact whose
+  zip holds exactly the program below, built from this repository on a GitHub-hosted runner,
+  and submits it with artifact-configuration-slug "binaries". The signed app exe is then packed
+  into the NSIS and MSI installers, which go through "installers.xml".
+
+  The sidecar (envtrove-bridge.exe, which the app runs for every vault and file operation) is
+  deliberately left out. It is the official Node.js runtime, built and published by the OpenJS
+  Foundation, with Envtrove's bundled JavaScript injected into it as a Node single executable
+  application (desktop/scripts/build-sidecar.mjs). SignPath Foundation signs only binaries built
+  from the project's own source, and its version resource names Node.js rather than Envtrove,
+  so it ships unsigned inside the signed installers.
+
+  Paste this file into SignPath (Project > Artifact configurations > New, slug "binaries").
+  This copy is the reviewed source of truth; keep the two in sync.
+
+  product-name / product-version are SignPath Foundation's required metadata restrictions
+  (https://signpath.org/terms): every signed binary must carry the project name and the
+  release version. "version" is passed by the workflow from desktop/scripts/check-versions.mjs,
+  which checks that package.json, desktop/package.json, desktop/src-tauri/tauri.conf.json and
+  desktop/src-tauri/Cargo.toml agree. The app exe gets both from tauri-build.
+
+  Syntax: https://docs.signpath.io/artifact-configuration/syntax
+  Reference: https://docs.signpath.io/artifact-configuration/reference
+  Root element is zip-file because actions/upload-artifact zips the files:
+  https://docs.signpath.io/trusted-build-systems/github
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <!-- The desktop app (cargo package envtrove-app). The installers carry this exact file as
+         the app's main program, so the installed program carries this signature. -->
+    <pe-file path="envtrove-app.exe" product-name="Envtrove" product-version="${version}">
+      <authenticode-sign description="Envtrove" description-url="https://github.com/energon-a-secas/envtrove" />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

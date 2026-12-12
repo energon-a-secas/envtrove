@@ -1,0 +1,46 @@
+/* Desktop additions on top of the web dashboard's style.css (copied in at build time). */
+body { user-select: none; -webkit-user-select: none; }
+code, pre, td, input, textarea, .meta, .phrase { user-select: text; -webkit-user-select: text; }
+.top, main { width: min(1200px, 100% - 40px); }
+.top { padding: 10px 0 0; position: sticky; top: 0; background: var(--bg); z-index: 2; }
+.status { margin: 0; color: var(--muted); font-size: .85rem; display: flex; align-items: center; gap: 8px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+.dot.active { background: var(--accent); }
+.dot.revoked, .dot.unknown, .dot.no-keys, .dot.error { background: var(--danger); }
+.banner:empty { display: none; }
+.banner { display: flex; justify-content: center; align-items: center; gap: 12px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--accent); }
+h2 { font-size: 1.15rem; margin: 0 0 10px; }
+h3 { font-size: 1rem; }
+.stack { display: grid; gap: 16px; }
+.panel.wide { max-width: none; }
+.panel h2:first-child, .card h3:first-child { margin-top: 0; }
+.split { grid-template-columns: 240px 1fr; }
+.side { border-right: 1px solid var(--line); padding-right: 16px; }
+.projects li button { text-align: left; text-decoration: none; color: var(--text); }
+.projects li button[aria-current] { color: var(--accent); font-weight: 600; }
+.envs { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 12px; }
+.row { margin: 8px 0; }
+.row label { flex: 1 1 200px; margin: 4px 0; }
+.row input[type="search"], .row > input { flex: 1 1 260px; width: auto; }
+label.inline { display: flex; align-items: center; gap: 8px; color: var(--text); margin: 8px 0; }
+label.inline input { width: auto; }
+.choice { display: grid; gap: 4px; margin: 6px 0; }
+.choice > :not(label) { margin-left: 26px; }
+.roots { list-style: none; padding: 0; margin: 4px 0; }
+.roots li { padding: 3px 0; }
+.hint { font-size: .9rem; }
+select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.meta { white-space: pre-line; }
+.code { font: 600 1.6rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; color: var(--accent); margin: 8px 0; }
+.phrase { white-space: pre-wrap; font-size: 1.05rem; line-height: 1.7; }
+.findings { list-style: none; padding: 0; }
+.findings li { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.tag { display: inline-block; min-width: 48px; text-align: center; font-size: .75rem; border-radius: 6px; padding: 1px 6px; border: 1px solid var(--line); color: var(--muted); }
+.sev-error .tag { border-color: var(--danger); color: var(--danger); }
+.sev-warn .tag { border-color: #d9a441; color: #d9a441; }
+.kv th { width: 180px; }
+button[disabled] { opacity: .55; cursor: default; }
+button[aria-busy="true"] { cursor: progress; }
+dialog h2 { margin-top: 0; }
+dialog .row label { min-width: 160px; }
+@media (max-width: 760px) { .side { border-right: 0; padding-right: 0; } }

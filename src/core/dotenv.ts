@@ -1,5 +1,5 @@
 // Minimal, dependency-free .env reader and writer. Handles `export`, comments, single and double
-// quotes, escaped newlines and multi-line double-quoted values.
+// quotes, escaped newlines and multi-line quoted values.
 
 export function parseDotenv(text: string): Map<string, string> {
   const out = new Map<string, string>();
@@ -16,12 +16,24 @@ export function parseDotenv(text: string): Map<string, string> {
       const end = findClosingQuote(buf);
       const ESC: Record<string, string> = { n: "\n", r: "\r", t: "\t" };
       value = buf.slice(0, end).replace(/\\([\s\S])/g, (_, ch: string) => ESC[ch] ?? ch);
-    } else if (rest.startsWith("'")) {
-      const end = rest.indexOf("'", 1);
-      value = end === -1 ? rest.slice(1) : rest.slice(1, end);
-    } else if (rest.startsWith("`")) {
-      const end = rest.indexOf("`", 1);
-      value = end === -1 ? rest.slice(1) : rest.slice(1, end);
+    } else if (rest.startsWith("'") || rest.startsWith("`")) {
+      // Like dotenv: a single or backtick quote may span lines (a PEM key, say), and its inner
+      // lines are part of the value, never assignments, or a piece of the value would be indexed
+      // as a name. It spans lines only when the first later line holding the quote closes there,
+      // with nothing after it but spaces or a comment; otherwise (an apostrophe in a comment,
+      // say) the quote is unclosed and the value is the rest of its own line.
+      const q = rest[0];
+      const end = rest.indexOf(q, 1);
+      if (end !== -1) value = rest.slice(1, end);
+      else {
+        let j = i + 1;
+        while (j < lines.length && !lines[j].includes(q)) j++;
+        const close = j < lines.length ? lines[j].indexOf(q) : -1;
+        if (close !== -1 && /^\s*(#.*)?$/.test(lines[j].slice(close + 1))) {
+          value = [rest.slice(1), ...lines.slice(i + 1, j), lines[j].slice(0, close)].join("\n");
+          i = j;
+        } else value = rest.slice(1);
+      }
     } else {
       value = rest.replace(/\s+#.*$/, "").trim();
     }

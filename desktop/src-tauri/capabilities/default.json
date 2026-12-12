@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The main window may call the app's own commands and restart after an update. Links, folders and the file system are handled in Rust, so no plugin permission beyond restart is granted.",
+  "windows": ["main"],
+  "permissions": ["core:default", "process:allow-restart"]
+}

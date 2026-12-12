@@ -1,0 +1,429 @@
+name: release
+# Tag v* builds the desktop app for Windows (NSIS + MSI) and macOS (universal DMG) into a draft
+# release, renames the installers to plain names for direct download links, writes latest.json
+# for the in-app updater, then publishes the release. The CLI is not part of this: it installs
+# from the repository with npm (README), not as a release binary.
+#
+# Every signature turns on by itself when its secrets exist and is skipped (with a warning)
+# when they do not, so an unconfigured fork still produces unsigned builds:
+#   updater:  secrets TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD, and the
+#             matching public key in plugins.updater.pubkey of desktop/src-tauri/tauri.conf.json.
+#             A final release without the key fails unless the variable ALLOW_NO_UPDATER is
+#             "true"; the key without a public key in tauri.conf.json always fails.
+#   Windows:  one signer, picked by the variable WINDOWS_SIGNING (unset = "auto"):
+#             auto     SignPath when it is configured, otherwise unsigned
+#             signpath SignPath Foundation (docs/SIGNING.md): secret SIGNPATH_API_TOKEN and
+#                      variables SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG,
+#                      SIGNPATH_SIGNING_POLICY_SLUG; fails the run if any is missing.
+#                      Optional variable SIGNPATH_WAIT_SECONDS (default 3600) per approval.
+#             none     unsigned
+#   macOS:    secrets APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, optional
+#             APPLE_SIGNING_IDENTITY, plus either APPLE_API_ISSUER + APPLE_API_KEY +
+#             APPLE_API_PRIVATE_KEY or APPLE_ID + APPLE_PASSWORD + APPLE_TEAM_ID for
+#             notarization (docs/SIGNING.md)
+# A tag with a hyphen (v0.3.0-beta.1) becomes a prerelease, which the updater never offers.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  create-release:
+    runs-on: ubuntu-latest
+    outputs:
+      id: ${{ steps.create.outputs.id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The four version fields must agree, and a final release's tag must be that version:
+      # latest.json takes its version from the tag and the app only accepts an update whose
+      # signature carries the version latest.json announces (requireSignedVersion), so a v0.2.1
+      # tag on a 0.2.0 build would publish an update every installed copy rejects. A prerelease
+      # tag may differ (v0.3.0-sign.1 on a 0.3.0 build): the MSI only takes numeric versions,
+      # and the updater never offers a prerelease anyway.
+      - name: Versions agree with each other and with the tag
+        run: |
+          case "$GITHUB_REF_NAME" in
+            *-*) node desktop/scripts/check-versions.mjs ;;
+            *) node desktop/scripts/check-versions.mjs --tag "$GITHUB_REF_NAME" ;;
+          esac
+      - id: create
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pre=""
+          notes=.github/release-notes.md
+          case "$GITHUB_REF_NAME" in *-*)
+            pre="--prerelease"
+            # releases/latest never points at a prerelease, so its download links would 404 here:
+            # point this release's notes at its own files.
+            notes="$RUNNER_TEMP/release-notes.md"
+            sed "s#/releases/latest/download/#/releases/download/$GITHUB_REF_NAME/#g" .github/release-notes.md > "$notes" ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft $pre \
+            --title "Envtrove $GITHUB_REF_NAME" --notes-file "$notes"
+          echo "id=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: create-release
+    # Signing secrets may live in this environment, so the job must run in it.
+    environment: release
+    permissions:
+      contents: write
+      # The SignPath action reads this job's details and downloads the unsigned artifact with
+      # GITHUB_TOKEN (https://docs.signpath.io/trusted-build-systems/github).
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            args: --bundles nsis,msi
+            rust-targets: ""
+          - os: macos-latest
+            args: --target universal-apple-darwin --bundles app,dmg
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    env:
+      # Mirrored here only so steps can test whether they are set.
+      HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+      HAS_SIGNPATH: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' && vars.SIGNPATH_SIGNING_POLICY_SLUG != '' }}
+      HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
+    steps:
+      # No git credentials left on disk while npm install scripts and the build run: nothing here
+      # pushes, and the release uploads use GITHUB_TOKEN through the API.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      # The root install comes first: the sidecar bundles the CLI's own src/.
+      - run: npm ci
+      - run: npm ci
+        working-directory: desktop
+
+      # Updater artifacts (.sig files) need the private key at build time.
+      - name: Updater signing key
+        id: updater
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          ALLOW_NO_UPDATER: ${{ vars.ALLOW_NO_UPDATER }}
+        run: |
+          if [ "$HAS_UPDATER_KEY" != "true" ]; then
+            # A final release (v1.2.3, no "-rc"/"-beta") without the key ships no latest.json, so
+            # installed copies never see it while the notes promise an update. Stop instead,
+            # unless the ALLOW_NO_UPDATER variable says otherwise.
+            case "$GITHUB_REF_NAME" in
+              *-*) ;;
+              *) if [ "$ALLOW_NO_UPDATER" != "true" ]; then
+                   echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set (or is empty in the release environment), so this final release would publish no update feed. Set it (its public key goes in plugins.updater.pubkey of desktop/src-tauri/tauri.conf.json), or set the ALLOW_NO_UPDATER variable to true to release without one."
+                   exit 1
+                 fi ;;
+            esac
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set: no updater artifacts, so installed apps will not see this release."
+            exit 0
+          fi
+          # The app verifies every update against the public key compiled into it. Built with an
+          # empty one, it can never verify an update, so this release and every copy installed
+          # from it would be stranded on this version.
+          pubkey=$(node -p "String(require('./desktop/src-tauri/tauri.conf.json').plugins?.updater?.pubkey ?? '').trim()")
+          if [ -z "$pubkey" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY is set but plugins.updater.pubkey in desktop/src-tauri/tauri.conf.json is empty. Paste the public key that \`npx tauri signer generate\` printed next to this private key into it, commit, and tag again: an app built with an empty public key can never verify an update."
+            exit 1
+          fi
+          {
+            echo "TAURI_SIGNING_PRIVATE_KEY<<ENVTROVE_EOF"; echo "$KEY"; echo "ENVTROVE_EOF"
+            echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD<<ENVTROVE_EOF"; echo "$KEY_PASSWORD"; echo "ENVTROVE_EOF"
+          } >> "$GITHUB_ENV"
+          # Relative to desktop/: tauri-action resolves --config paths against its projectPath.
+          echo "args=--config src-tauri/tauri.updater.conf.json" >> "$GITHUB_OUTPUT"
+
+      # Windows: pick one signer (see the header). SignPath signs after the build, in two rounds
+      # (steps after tauri-action below).
+      - name: Windows signing mode
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          WANT: ${{ vars.WINDOWS_SIGNING }}
+        run: |
+          mode="${WANT:-auto}"
+          case "$mode" in
+            auto) if [ "$HAS_SIGNPATH" = "true" ]; then mode=signpath; else mode=none; fi ;;
+            signpath)
+              if [ "$HAS_SIGNPATH" != "true" ]; then
+                echo "::error::WINDOWS_SIGNING=signpath but SIGNPATH_API_TOKEN, SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG or SIGNPATH_SIGNING_POLICY_SLUG is missing (docs/SIGNING.md)."
+                exit 1
+              fi ;;
+            none) ;;
+            *) echo "::error::WINDOWS_SIGNING must be auto, signpath or none, not '$mode'."; exit 1 ;;
+          esac
+          echo "WIN_SIGNER=$mode" >> "$GITHUB_ENV"
+          if [ "$mode" = "none" ]; then
+            echo "::warning::Windows code signing is not configured (docs/SIGNING.md): Windows builds are unsigned."
+          else
+            echo "Windows signing: $mode"
+          fi
+
+      # macOS: Tauri imports the certificate into a temporary keychain, signs the app and the
+      # sidecar with the hardened runtime (desktop/src-tauri/Entitlements.plist lets the
+      # sidecar's V8 JIT run), notarizes and staples, all from these variables.
+      - name: macOS signing and notarization
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_KEY: ${{ secrets.APPLE_API_KEY }}
+          API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          ID: ${{ secrets.APPLE_ID }}
+          PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ "$HAS_APPLE_CERT" != "true" ]; then
+            # Tauri leaves the bundle unsigned when it has no identity, and on Apple Silicon a
+            # downloaded unsigned app is reported as "damaged", with no way to open it. "-" is the
+            # ad-hoc identity: it signs the bundle and the sidecar (hardened runtime and
+            # entitlements included), so a downloader can open it from Privacy & Security instead.
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+            echo "::warning::APPLE_CERTIFICATE or APPLE_CERTIFICATE_PASSWORD is not set (docs/SIGNING.md): the macOS app is ad-hoc signed and not notarized."
+            exit 0
+          fi
+          {
+            echo "APPLE_CERTIFICATE<<ENVTROVE_EOF"; echo "$CERT"; echo "ENVTROVE_EOF"
+            echo "APPLE_CERTIFICATE_PASSWORD<<ENVTROVE_EOF"; echo "$CERT_PASSWORD"; echo "ENVTROVE_EOF"
+          } >> "$GITHUB_ENV"
+          if [ -n "$IDENTITY" ]; then echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"; fi
+          if [ -n "$API_ISSUER" ] && [ -n "$API_KEY" ] && [ -n "$API_PRIVATE_KEY" ]; then
+            key_path="$RUNNER_TEMP/AuthKey_$API_KEY.p8"
+            printf '%s\n' "$API_PRIVATE_KEY" > "$key_path"
+            chmod 600 "$key_path"
+            { echo "APPLE_API_ISSUER=$API_ISSUER"; echo "APPLE_API_KEY=$API_KEY"; echo "APPLE_API_KEY_PATH=$key_path"; } >> "$GITHUB_ENV"
+            echo "Notarizing with an App Store Connect API key."
+          elif [ -n "$ID" ] && [ -n "$PASSWORD" ] && [ -n "$TEAM_ID" ]; then
+            { echo "APPLE_ID=$ID"; echo "APPLE_PASSWORD<<ENVTROVE_EOF"; echo "$PASSWORD"; echo "ENVTROVE_EOF"; echo "APPLE_TEAM_ID=$TEAM_ID"; } >> "$GITHUB_ENV"
+            echo "Notarizing with an Apple ID and app-specific password."
+          else
+            echo "::warning::No notarization credentials: the app is signed but not notarized, so Gatekeeper will still warn."
+          fi
+
+      - uses: tauri-apps/tauri-action@v1
+        # With SignPath the Windows app is built and packed by the SignPath steps below instead.
+        if: runner.os != 'Windows' || env.WIN_SIGNER != 'signpath'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: desktop
+          releaseId: ${{ needs.create-release.outputs.id }}
+          args: ${{ matrix.args }} ${{ steps.updater.outputs.args }}
+          # The publish job writes one latest.json from every platform's .sig, so parallel
+          # jobs never race on it.
+          uploadUpdaterJson: false
+
+      # SignPath Foundation (docs/SIGNING.md). SignPath signs after the build, so the Windows
+      # release goes through two signing requests, each approved by hand in SignPath:
+      #   round 1  the app exe                   (.signpath/artifact-configurations/binaries.xml)
+      #   pack     tauri bundle wraps the signed exe into the NSIS and MSI installers
+      #   round 2  both installers               (.signpath/artifact-configurations/installers.xml)
+      #   then     the updater .sig files are computed on the signed installers, and uploaded
+      # The sidecar (envtrove-bridge.exe) is not submitted in round 1. It is the official
+      # Node.js runtime, built by the OpenJS Foundation, with Envtrove's bundled JavaScript
+      # injected into it, and SignPath Foundation signs only binaries built from the project's
+      # own source. It ships unsigned inside the signed installers.
+      # Origin verification wants every job of this run on GitHub-hosted runners and the files
+      # handed over as actions/upload-artifact (v4+) artifacts, and SignPath may refuse to sign
+      # a re-run: if a run fails after round 1, push a new tag rather than re-running it.
+      # https://docs.signpath.io/trusted-build-systems/github
+      # https://github.com/SignPath/github-action-submit-signing-request/blob/main/action.yml
+      - name: "SignPath: build the app"
+        id: sp-build
+        if: env.WIN_SIGNER == 'signpath'
+        shell: bash
+        run: |
+          # SignPath only signs binaries whose ProductVersion matches the version parameter, so
+          # the four version fields must agree; the script prints the version.
+          version=$(node desktop/scripts/check-versions.mjs)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # No bundling yet: the exe is signed exactly as built.
+          (cd desktop && npm run tauri -- build --no-bundle)
+          mkdir -p signpath/unsigned-binaries
+          cp desktop/src-tauri/target/release/envtrove-app.exe signpath/unsigned-binaries/
+      - name: "SignPath: upload the unsigned app"
+        id: sp-up1
+        if: env.WIN_SIGNER == 'signpath'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-binaries-unsigned
+          path: signpath/unsigned-binaries/
+          if-no-files-found: error
+      - name: "SignPath: sign the app (round 1, waits for approval)"
+        id: sp-sign1
+        if: env.WIN_SIGNER == 'signpath'
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: binaries
+          github-artifact-id: ${{ steps.sp-up1.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.sp-build.outputs.version }}"
+          wait-for-completion: true
+          # The approver has this long to approve (the action's default is 600 seconds).
+          wait-for-completion-timeout-in-seconds: ${{ vars.SIGNPATH_WAIT_SECONDS || '3600' }}
+          output-artifact-directory: signpath/signed-binaries
+      - name: "SignPath: check round 1 and pack the installers"
+        if: env.WIN_SIGNER == 'signpath'
+        shell: bash
+        run: |
+          pwsh -NoProfile -File desktop/scripts/assert-authenticode.ps1 -ExpectSubject 'SignPath Foundation' \
+            signpath/signed-binaries/envtrove-app.exe
+          cp signpath/signed-binaries/envtrove-app.exe desktop/src-tauri/target/release/envtrove-app.exe
+          # --no-binary-patching: Tauri would otherwise write the bundle type into the exe and
+          # break its signature (the updater then falls back to the plain windows-x86_64 entry,
+          # which is the only one latest.json carries). --no-sign: SignPath signs, not Tauri.
+          (cd desktop && npm run tauri -- bundle --bundles nsis,msi --no-binary-patching --no-sign)
+          mkdir -p signpath/unsigned-installers
+          cp desktop/src-tauri/target/release/bundle/nsis/*-setup.exe desktop/src-tauri/target/release/bundle/msi/*.msi signpath/unsigned-installers/
+      - name: "SignPath: upload the unsigned installers"
+        id: sp-up2
+        if: env.WIN_SIGNER == 'signpath'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers-unsigned
+          path: signpath/unsigned-installers/
+          if-no-files-found: error
+      - name: "SignPath: sign the installers (round 2, waits for approval)"
+        id: sp-sign2
+        if: env.WIN_SIGNER == 'signpath'
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: installers
+          github-artifact-id: ${{ steps.sp-up2.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.sp-build.outputs.version }}"
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: ${{ vars.SIGNPATH_WAIT_SECONDS || '3600' }}
+          output-artifact-directory: signpath/signed-installers
+      - name: "SignPath: updater signatures and release upload"
+        if: env.WIN_SIGNER == 'signpath'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.sp-build.outputs.version }}
+          REQUEST_1: ${{ steps.sp-sign1.outputs.signing-request-web-url }}
+          REQUEST_2: ${{ steps.sp-sign2.outputs.signing-request-web-url }}
+        run: |
+          dir="$PWD/signpath/signed-installers"
+          pwsh -NoProfile -File desktop/scripts/assert-authenticode.ps1 -ExpectSubject 'SignPath Foundation' "$dir"/*-setup.exe "$dir"/*.msi
+          # The updater signature covers the installer bytes, so it is computed here, on the
+          # Authenticode-signed files. --app-version binds it to this version, as `tauri build`
+          # does by itself (the app sets requireSignedVersion). Run from desktop/, where the
+          # Tauri CLI is installed.
+          if [ "$HAS_UPDATER_KEY" = "true" ]; then
+            for f in "$dir"/*-setup.exe "$dir"/*.msi; do
+              (cd desktop && npm run tauri -- signer sign --app-version "$VERSION" "$f")
+            done
+          else
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set: no updater artifacts, so installed apps will not see this release."
+          fi
+          gh release upload "$GITHUB_REF_NAME" "$dir"/* --repo "$GITHUB_REPOSITORY" --clobber
+          {
+            echo "### Windows signing (SignPath)"
+            echo "- Round 1, app: $REQUEST_1"
+            echo "- Round 2, installers: $REQUEST_2"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: [create-release, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Plain download names
+        # Renames the installers to names without the version, so
+        # github.com/<repo>/releases/latest/download/<name> always serves the newest one and the
+        # release page lists one obvious file per system. Anything that links straight to a
+        # download (the README, .github/release-notes.md) uses these names: keep them in step.
+        # Each asset's label changes with its name, because tauri-action labels an asset with the
+        # versioned name and the release page shows the label, not the name.
+        # The updater archive gets an "updater-" name so nobody mistakes it for the app. Runs
+        # before latest.json is written, which reads the renamed .sig files
+        # (desktop/scripts/updater-manifest.mjs knows both naming schemes).
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.create-release.outputs.id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" --jq '.[] | "\(.id) \(.name)"' > assets.txt
+          rename() { # rename <regex for the tauri name> <fixed name>
+            line=$(grep -E " $1\$" assets.txt || true)
+            if [ "$(printf '%s' "$line" | grep -c .)" != 1 ]; then
+              echo "::warning::Expected exactly one asset matching $1, found: ${line:-none}. Not renamed, so a direct link to $2 will fail for this release."
+              return
+            fi
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/${line%% *}" -f name="$2" -f label="$2" --jq '"renamed to \(.name)"'
+          }
+          rename 'Envtrove_[^ ]*_x64-setup\.exe' Envtrove-windows-x64-setup.exe
+          rename 'Envtrove_[^ ]*_x64-setup\.exe\.sig' Envtrove-windows-x64-setup.exe.sig
+          rename 'Envtrove_[^ ]*_x64_en-US\.msi' Envtrove-windows-x64.msi
+          rename 'Envtrove_[^ ]*_x64_en-US\.msi\.sig' Envtrove-windows-x64.msi.sig
+          rename 'Envtrove_[^ ]*_universal\.dmg' Envtrove-macos-universal.dmg
+          rename 'Envtrove_[^ ]*_universal\.app\.tar\.gz' updater-macos-universal.app.tar.gz
+          rename 'Envtrove_[^ ]*_universal\.app\.tar\.gz\.sig' updater-macos-universal.app.tar.gz.sig
+      - name: Write latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ALLOW_NO_UPDATER: ${{ vars.ALLOW_NO_UPDATER }}
+        run: |
+          mkdir -p sigs
+          if gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern '*.sig' --dir sigs; then
+            # --pubkey refuses signatures made by any key but the one compiled into the app.
+            node desktop/scripts/updater-manifest.mjs --dir sigs --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" \
+              --notes-file .github/release-notes.md --out latest.json --pubkey desktop/src-tauri/tauri.conf.json
+            gh release upload "$GITHUB_REF_NAME" latest.json --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            case "$GITHUB_REF_NAME" in
+              *-*) echo "::warning::No updater signatures in this release, so no latest.json." ;;
+              *) if [ "$ALLOW_NO_UPDATER" = "true" ]; then
+                   echo "::warning::No updater signatures in this release, so no latest.json."
+                 else
+                   echo "::error::No updater signatures in this final release, so no latest.json; installed copies would never see it. The release stays a draft."
+                   exit 1
+                 fi ;;
+            esac
+          fi
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          case "$GITHUB_REF_NAME" in
+            *-*) gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false ;;
+            *) gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest ;;
+          esac

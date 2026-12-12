@@ -1,6 +1,7 @@
 # envtrove
 
-Zero-knowledge `.env` manager: TypeScript CLI (`src/`) plus a Convex backend (`convex/`). Usage,
+Zero-knowledge `.env` manager: TypeScript CLI (`src/`) plus a Convex backend (`convex/`), a web
+dashboard (`web/`) and a Tauri desktop app (`desktop/`, README "Desktop app"). Usage,
 setup and the security model are in `README.md`; read its "Security model" before touching
 `src/core/crypto.ts`, `convex/http.ts` or `convex/lib/protocol.ts`.
 
@@ -17,3 +18,13 @@ setup and the security model are in `README.md`; read its "Security model" befor
 - **`convex/_generated/` was written by `convex codegen` without a deployment,** so its types are
   `any`. The first `npx convex dev` replaces it with typed files; commit those.
 - **No em dashes** in docs, code comments or commit messages.
+- **The desktop app runs the engine as a sidecar** (`src/app/` compiled by
+  `desktop/scripts/build-sidecar.mjs`). Its results never carry a value except `reveal`, which
+  the Rust `vault` command refuses; values reach the UI only through `reveal_value`. A new bridge
+  operation that returns data needs a case in `test/bridge.test.ts`, which greps every result for
+  the test values.
+- **The app's keychain is in Rust** (`desktop/src-tauri/src/keys.rs`) under the CLI's service and
+  account names (`src/core/keystore.ts`). Change one, change both, or the CLI and the app stop
+  sharing a machine identity.
+- **Four files carry the version** (`node desktop/scripts/check-versions.mjs`); a release tag must
+  match them.

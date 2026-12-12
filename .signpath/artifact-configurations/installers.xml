@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration "installers": round 2 of Envtrove's Windows signing.
+
+  The workflow builds these two installers with `tauri bundle` around the app exe that round 1
+  ("binaries.xml") already signed, then submits them with artifact-configuration-slug
+  "installers". The Tauri updater signatures (.sig) are computed only after this round, on the
+  signed files, because Authenticode signing changes the bytes they cover.
+
+  Why two rounds: SignPath can sign files inside an MSI (deep signing) but not inside an NSIS
+  installer, and the NSIS installer is what the in-app updater downloads. Signing the exe first
+  and packing it afterwards covers both installers the same way.
+
+  Both installers also carry the sidecar (envtrove-bridge.exe) unsigned: it is the Node.js
+  runtime, not a binary built from this repository's source, so it is not declared in either
+  round (see binaries.xml).
+
+  Paste this file into SignPath (Project > Artifact configurations > New, slug "installers").
+  This copy is the reviewed source of truth; keep the two in sync.
+
+  Metadata restrictions (https://signpath.org/terms): the NSIS installer is a PE file whose
+  ProductName / ProductVersion come from desktop/src-tauri/tauri.conf.json; for an MSI SignPath
+  can restrict the summary "subject", which Tauri's WiX template sets to the product name.
+  Reference: https://docs.signpath.io/artifact-configuration/reference
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="Envtrove_${version}_x64-setup.exe" product-name="Envtrove" product-version="${version}">
+      <authenticode-sign description="Envtrove installer" description-url="https://github.com/energon-a-secas/envtrove" />
+    </pe-file>
+    <msi-file path="Envtrove_${version}_x64_en-US.msi" subject="Envtrove">
+      <authenticode-sign description="Envtrove installer" description-url="https://github.com/energon-a-secas/envtrove" />
+    </msi-file>
+  </zip-file>
+</artifact-configuration>

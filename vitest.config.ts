@@ -1,9 +1,11 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
     environment: "node",
+    // desktop/scripts/*.test.mjs use node:test and run with `node --test` (ci.yml, desktop job).
+    exclude: [...configDefaults.exclude, "desktop/**"],
     server: { deps: { inline: ["convex-test"] } },
     testTimeout: 60_000,
     // Each file switches ENVTROVE_HOME to simulate machines; keep files isolated.

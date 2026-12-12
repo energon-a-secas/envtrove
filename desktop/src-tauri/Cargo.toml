@@ -1,0 +1,46 @@
+[package]
+name = "envtrove-app"
+version = "0.2.0"
+description = "Envtrove: find, organize and sync every .env file, encrypted end to end"
+authors = ["energon-a-secas"]
+license = "MIT"
+repository = "https://github.com/energon-a-secas/envtrove"
+edition = "2021"
+rust-version = "1.82"
+
+[lib]
+name = "envtrove_lib"
+# Desktop only: the cdylib/staticlib types are for mobile targets.
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-log = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-process = "2"
+tauri-plugin-updater = "2"
+arboard = "3"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+keyring-core = "1"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# The same credential stores, with the same default configuration, as the CLI's keychain binding
+# (@napi-rs/keyring 2.x), so both read and write one entry per machine.
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-native-keyring-store = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

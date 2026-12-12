@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import type { Command } from "commander";
 import { loadConfig, saveConfig } from "../core/config.js";
 import * as c from "../core/crypto.js";
 import { parseDotenv, serializeDotenv } from "../core/dotenv.js";
 import { expandPath } from "../core/paths.js";
-import { findRepoRoot, isIgnored, isTracked, resolveLink, writeLink, LINK_FILE } from "../core/repo.js";
+import { findRepoRoot, gitState, gitTracks, resolveLink, writeLink, LINK_FILE } from "../core/repo.js";
 import { Session, type Project } from "../core/session.js";
 import { ago, ask, confirm, out, table } from "../core/ui.js";
 import { scanAll } from "../scan/discover.js";
@@ -69,17 +69,113 @@ export async function pull(s: Session, ctx: RepoCtx, opts: { out?: string; force
   const p = await projectFor(s, ctx, false);
   const values = await s.values(p, ctx.env);
   const rel = opts.out ?? ".env";
-  const target = path.join(ctx.repo, rel);
-  if (isTracked(ctx.repo, rel)) throw new Error(`${rel} is tracked by git; untrack it first (git rm --cached ${rel})`);
-  if (!isIgnored(ctx.repo, rel) && !opts.force) throw new Error(`${rel} is not git-ignored; add it to .gitignore (or pass --force)`);
-  const body = serializeDotenv(values, `written by envtrove pull from ${ctx.workspace}/${ctx.projectName} [${ctx.env}]\ndo not commit; edit with \`envtrove set\` or push changes back with \`envtrove push\``);
-  fs.writeFileSync(target, body, { mode: 0o600 });
-  try {
-    fs.chmodSync(target, 0o600);
-  } catch {
-    /* Windows: ACLs, not modes */
+  const link = canonical(path.resolve(ctx.repo, rel));
+  // A .env that is a link (to a shared file, say) is written through, as before. The link and the
+  // file it points at are each asked about in the repo that holds them: git must track neither,
+  // whatever --force says, and must ignore both unless forced. A file in no repo envtrove can find
+  // counts as not ignored, since a bare dotfiles repo may still track it.
+  const target = realTarget(link);
+  const checks = (target === link ? [link] : [link, target]).map((file) => ({ st: fileState(file), what: file === link ? rel : `${rel} links to ${target}, which` }));
+  for (const { st, what } of checks)
+    if (st?.tracked) throw new Error(`${what} is tracked by git in ${st.root}; untrack it there first (git rm --cached ${st.trackedAs ?? st.rel})`);
+  for (const { st, what } of checks) {
+    if (opts.force || st?.ignored) continue;
+    if (!st) throw new Error(`${what} is not git-ignored, being in no git repo; write it only if that is what you want (or pass --force)`);
+    throw new Error(`${what} is not git-ignored in ${st.root}; add ${st.rel} to that repo's .gitignore (or pass --force)`);
   }
+  const body = serializeDotenv(values, `written by envtrove pull from ${ctx.workspace}/${ctx.projectName} [${ctx.env}]\ndo not commit; edit with \`envtrove set\` or push changes back with \`envtrove push\``);
+  writeOwnerOnly(target, body);
   return { file: target, count: values.size };
+}
+
+/** The file a path names, following links; a link to nowhere is refused rather than replaced. */
+function realTarget(file: string): string {
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(file);
+  } catch {
+    return file; // does not exist yet
+  }
+  if (!st.isSymbolicLink()) return file;
+  try {
+    return fs.realpathSync.native(file);
+  } catch {
+    throw new Error(`${file} is a link to a file that does not exist; remove the link or create its target first`);
+  }
+}
+
+/**
+ * A path with its folder spelled as it is on disk: links in the folder resolved (macOS temp
+ * folders sit behind /var -> /private/var) and, on case-insensitive disks, the stored case, so
+ * paths compared with it agree. The last part is kept as given, since it may itself be a link.
+ */
+function canonical(file: string): string {
+  try {
+    return path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file));
+  } catch {
+    return file;
+  }
+}
+
+/**
+ * Whether git tracks and ignores `file`, asked in the repo that holds it; null when no repo does.
+ * A repo nested in another (or in a home folder that is a repo) does not hide the file from the
+ * outer one, so every enclosing repo is asked whether it tracks the file too.
+ */
+function fileState(file: string): { tracked: boolean; ignored: boolean; trackedAs?: string; root: string; rel: string } | null {
+  // `file` is canonical, so the repos found above it are too, and relative paths never climb out.
+  const root = findRepoRoot(path.dirname(file));
+  if (!root) return null;
+  const relTo = (r: string) => path.relative(r, file).split(path.sep).join("/");
+  const near = { ...gitState(root, relTo(root)), root, rel: relTo(root) };
+  if (near.tracked) return near;
+  for (let up = findRepoRoot(path.dirname(root)); up; up = findRepoRoot(path.dirname(up))) {
+    const trackedAs = gitTracks(up, relTo(up));
+    if (trackedAs !== undefined) return { ...near, tracked: true, trackedAs, root: up, rel: relTo(up) };
+  }
+  return near;
+}
+
+/**
+ * Writes a file of values that only this user can read. The permissions are settled on a new
+ * temporary file before any value is written, then it replaces the target in one step, so no
+ * moment exists where the values sit in a file others can read (a process that had the old file
+ * open keeps the old contents). On Windows the file gets an access list naming this user alone.
+ */
+export function writeOwnerOnly(target: string, body: string): void {
+  const tmp = path.join(path.dirname(target), `.${path.basename(target)}.envtrove-${process.pid}-${Date.now()}.tmp`);
+  try {
+    const fd = fs.openSync(tmp, "wx", 0o600);
+    try {
+      if (process.platform === "win32") restrictToUser(tmp);
+      else {
+        fs.fchmodSync(fd, 0o600);
+        // macOS: a folder's inheritable access list still reaches a 0600 file; drop it.
+        if (process.platform === "darwin") execFileSync("/bin/chmod", ["-N", tmp], { stdio: "ignore" });
+      }
+      fs.writeFileSync(fd, body); // loops until every byte is written, or throws
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, target);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
+/** Windows: drops inherited permissions and grants this user, by account id, full control only. */
+function restrictToUser(file: string): void {
+  const sys = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+  const run = (exe: string, args: string[]) => execFileSync(path.join(sys, exe), args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  const sid = /"(S-1-[0-9-]+)"/.exec(run("whoami.exe", ["/user", "/fo", "csv", "/nh"]))?.[1];
+  if (!sid) throw new Error("cannot find this Windows account's id to make the file private (whoami /user)");
+  try {
+    run("icacls.exe", [file, "/inheritance:r", "/grant:r", `*${sid}:F`]);
+  } catch (e) {
+    throw new Error(`cannot make ${path.basename(file)} private to this account (icacls): ${(e as Error).message.split("\n")[0]}`);
+  }
 }
 
 export function register(program: Command) {

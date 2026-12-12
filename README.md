@@ -30,7 +30,8 @@ with macOS and Windows runs in the CI matrix.
 
 ## Install
 
-Node 20 or newer.
+Want a window instead of a terminal? The [desktop app](#desktop-app) for macOS and Windows runs the
+same engine. The command-line tool needs Node 20 or newer.
 
 ```bash
 git clone https://github.com/energon-a-secas/envtrove && cd envtrove
@@ -130,11 +131,76 @@ without the sign-in, and a sign-in alone decrypts nothing:
 Command-line devices never need Clerk. Build locally with `npm run build:web` (output in
 `web/dist/`).
 
+## Desktop app
+
+Envtrove for macOS (Apple Silicon and Intel, macOS 11 or later) and Windows 10 and 11 (x64): a
+window over the same engine as the CLI, with nothing else to install.
+
+| System | Download |
+|---|---|
+| Windows | [`Envtrove-windows-x64-setup.exe`](https://github.com/energon-a-secas/envtrove/releases/latest/download/Envtrove-windows-x64-setup.exe) (installs for your user, no admin), or [`Envtrove-windows-x64.msi`](https://github.com/energon-a-secas/envtrove/releases/latest/download/Envtrove-windows-x64.msi) for managed installs |
+| macOS | [`Envtrove-macos-universal.dmg`](https://github.com/energon-a-secas/envtrove/releases/latest/download/Envtrove-macos-universal.dmg): open it and drag Envtrove to Applications |
+
+Until code signing is set up the installers are unsigned, so the first open warns: on Windows
+choose "More info", then "Run anyway"; on a Mac, right-click the app > Open (macOS 14 and
+earlier) or System Settings > Privacy & Security > Open Anyway (macOS 15 and later).
+[docs/SIGNING.md](docs/SIGNING.md) lists what turns each signature on.
+
+What it does:
+
+- **Connect a machine.** Set up a new vault (the recovery phrase is shown once), or ask to join
+  one and show the approval code; a pending machine can also approve itself with the phrase.
+- **Vault.** Projects, environments and variable names. A value appears only after Reveal (masked
+  again after 30 seconds); Copy puts it on the clipboard, marked to stay out of clipboard history,
+  and clears it after 45 seconds. Set and delete variables, see a variable's history as
+  fingerprints and restore an earlier version, and pull a `.env` into a folder you pick (owner-only
+  file, refused when git tracks it, a warning when git does not ignore it).
+- **Files.** Find, search and tidy this machine's `.env` files in your roots, a folder you pick or
+  your home folder. Works with no vault; with one, find and tidy send the names-only index unless
+  you tick "keep this to myself".
+- **Machines.** Approve a machine by its code, revoke one, and see each machine's gaps.
+- **Updates.** Checks GitHub at start-up and every 6 hours (off in Settings) and installs only
+  updates signed with the project's key.
+
+The app and the CLI share one machine identity: the same settings folder and the same keychain
+entries, so a machine enrolled with one is enrolled in the other. The log (Settings > Logs) holds
+operation names, outcomes and timings, never a value.
+
+How it is built: a [Tauri 2](https://tauri.app) shell (`desktop/src-tauri/`, Rust) around a plain
+TypeScript UI (`desktop/src/`). The vault work runs in a sidecar, `envtrove-bridge`: the engine's
+own code (`src/app/`, over the same functions the CLI commands call) compiled into one executable
+with Node's [single executable applications](https://nodejs.org/api/single-executable-applications.html).
+The Rust side holds the OS keychain (same service and account names as the CLI) and answers the
+sidecar's key requests, so the sidecar loads no native module. The UI reaches Rust only through
+`desktop/src/api.ts`, and only `reveal_value` returns a value to it.
+
+Build it yourself (Node 22 or newer, Rust stable; Xcode command line tools on macOS, the MSVC
+build tools on Windows):
+
+```bash
+npm ci                                  # the engine's dependencies, at the repository root
+cd desktop && npm ci
+npm run tauri -- build                  # this machine's architecture
+npm run tauri -- build --target universal-apple-darwin --bundles app,dmg   # macOS, both (rustup target add x86_64-apple-darwin)
+node scripts/smoke-sidecar.mjs          # the compiled engine against a throwaway home folder
+npm run build:sidecar && npm run tauri dev   # develop: the UI rebuilds on save, the sidecar does not
+```
+
+The sidecar is the official Node.js binary of the version running the build, downloaded from
+nodejs.org and checked against its `SHASUMS256.txt`. `cargo test --manifest-path
+desktop/src-tauri/Cargo.toml` runs the Rust tests (after a build, which makes the sidecar).
+
+Releasing: set the same version in `package.json`, `desktop/package.json`,
+`desktop/src-tauri/tauri.conf.json` and `desktop/src-tauri/Cargo.toml`
+(`node desktop/scripts/check-versions.mjs` checks), then push a `v<version>` tag.
+[`.github/workflows/release.yml`](.github/workflows/release.yml) builds the Windows installers
+and the universal DMG into a draft release, writes `latest.json` for the updater, and publishes.
+
 ## Security model
 
 | Key | Where it lives | Protects |
 |---|---|---|
-| Device keys (Ed25519 + X25519) | OS keychain: macOS Keychain, Windows Credential Manager, Linux Secret Service | Request signing; receiving the account key |
+| Device keys (Ed25519 + X25519) | OS keychain: macOS Keychain, Windows Credential Manager, Linux Secret Service (the CLI and the desktop app share the entry) | Request signing; receiving the account key |
 | Account key (256-bit) | Only in memory; the server holds one sealed copy per device plus the recovery copy | Project keys, the approval key, the fingerprint key |
 | Project key, one per project | Encrypted under the account key | The values |
 | Recovery key | Argon2id (256 MiB) over a 24 word phrase | One more copy of the account key |
