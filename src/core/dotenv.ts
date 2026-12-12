@@ -1,5 +1,5 @@
 // Minimal, dependency-free .env reader and writer. Handles `export`, comments, single and double
-// quotes, escaped newlines and multi-line double-quoted values.
+// quotes, escaped newlines and multi-line quoted values.
 
 export function parseDotenv(text: string): Map<string, string> {
   const out = new Map<string, string>();
@@ -16,12 +16,21 @@ export function parseDotenv(text: string): Map<string, string> {
       const end = findClosingQuote(buf);
       const ESC: Record<string, string> = { n: "\n", r: "\r", t: "\t" };
       value = buf.slice(0, end).replace(/\\([\s\S])/g, (_, ch: string) => ESC[ch] ?? ch);
-    } else if (rest.startsWith("'")) {
-      const end = rest.indexOf("'", 1);
-      value = end === -1 ? rest.slice(1) : rest.slice(1, end);
-    } else if (rest.startsWith("`")) {
-      const end = rest.indexOf("`", 1);
-      value = end === -1 ? rest.slice(1) : rest.slice(1, end);
+    } else if (rest.startsWith("'") || rest.startsWith("`")) {
+      // Like dotenv: a closed single or backtick quote may span lines (a PEM key, say). Its
+      // inner lines are part of the value, never assignments, or a piece of the value would be
+      // indexed as a name. An unclosed quote is a one-line literal.
+      const q = rest[0];
+      let end = rest.indexOf(q, 1);
+      if (end !== -1) value = rest.slice(1, end);
+      else {
+        let j = i + 1;
+        while (j < lines.length && !lines[j].includes(q)) j++;
+        if (j < lines.length) {
+          value = [rest.slice(1), ...lines.slice(i + 1, j), lines[j].slice(0, lines[j].indexOf(q))].join("\n");
+          i = j;
+        } else value = rest.slice(1);
+      }
     } else {
       value = rest.replace(/\s+#.*$/, "").trim();
     }

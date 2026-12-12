@@ -14,6 +14,12 @@ describe("dotenv", () => {
     const m = parseDotenv(`# c\nexport A=1\nB = two words # note\nC="x\\ny \\"q\\" \\$HOME"\nD='lit $X'\nE="multi\nline"\nbad line\n`);
     expect(Object.fromEntries(m)).toEqual({ A: "1", B: "two words", C: 'x\ny "q" $HOME', D: "lit $X", E: "multi\nline" });
   });
+  it("keeps multi-line single and backtick quoted values whole", () => {
+    // A key's base64 lines look like names; none of them may become one.
+    const pem = "-----BEGIN PRIVATE KEY-----\nMIIBVQIBADANBgkqhkiG9w0BAQEFAASC\nc2VjcmV0c2VjcmV0c2VjcmV0==\n-----END PRIVATE KEY-----";
+    const m = parseDotenv(`A=1\nJWT_KEY='${pem}'\nTPL=\`one\nB=two\`\nC='open\nD=4\n`);
+    expect(Object.fromEntries(m)).toEqual({ A: "1", JWT_KEY: pem, TPL: "one\nB=two", C: "open", D: "4" });
+  });
   it("round-trips awkward values", () => {
     const vals = new Map([["A", "plain"], ["B", 'q"uo\\te $x\nnl # hash'], ["C", ""], ["D", "a=b"]]);
     expect(parseDotenv(serializeDotenv(vals, "hdr"))).toEqual(vals);

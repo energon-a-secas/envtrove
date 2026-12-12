@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import type { Config } from "./config.js";
 import { rootPaths } from "./config.js";
 import { isInside } from "./paths.js";
@@ -46,10 +46,30 @@ export function resolveLink(cfg: Config, repo: string): RepoLink {
 
 const sanitize = (s: string) => s.replace(/[^A-Za-z0-9_.-]/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 64) || "repo";
 
+let gitPath: string | undefined;
+/**
+ * The git executable, or "" when there is none. Windows looks for a bare `git` in the working
+ * directory before PATH, and git runs inside the repos envtrove scans, so a git.exe planted at the
+ * top of one would run: on Windows, git is resolved from PATH's absolute folders only.
+ */
+export function gitBinary(): string {
+  if (gitPath !== undefined) return gitPath;
+  if (process.platform !== "win32") return (gitPath = "git");
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+    const clean = dir.trim().replace(/^"|"$/g, "");
+    if (!clean || !path.isAbsolute(clean)) continue;
+    const exe = path.join(clean, "git.exe");
+    if (fs.existsSync(exe)) return (gitPath = exe);
+  }
+  return (gitPath = "");
+}
+
 /** Runs git and returns stdout, or null when git fails (not a repo, git missing). */
 export function git(cwd: string, args: string[]): string | null {
+  const bin = gitBinary();
+  if (!bin) return null;
   try {
-    return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return execFileSync(bin, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   } catch {
     return null;
   }
@@ -57,3 +77,20 @@ export function git(cwd: string, args: string[]): string | null {
 
 export const isTracked = (repo: string, rel: string) => (git(repo, ["ls-files", "--error-unmatch", "--", rel]) ?? null) !== null;
 export const isIgnored = (repo: string, rel: string) => git(repo, ["check-ignore", "-q", "--", rel]) !== null;
+
+/**
+ * Whether git tracks `rel` and whether it ignores it, for writing a file of values: unlike
+ * isTracked and isIgnored, a git that cannot answer (missing, or refusing a repo it does not
+ * trust) is an error, not a "no". On macOS and Windows the file system ignores case, so `.ENV`
+ * is the tracked `.env`.
+ */
+export function gitState(repo: string, rel: string): { tracked: boolean; ignored: boolean } {
+  const ask = (args: string[]) => {
+    const bin = gitBinary();
+    const r = bin ? spawnSync(bin, args, { cwd: repo, stdio: "ignore" }) : null;
+    if (r && !r.error && (r.status === 0 || r.status === 1)) return r.status === 0;
+    throw new Error(`git could not say whether ${rel} is tracked or ignored in ${repo}; check that git is installed and trusts this repo`);
+  };
+  const icase = process.platform === "darwin" || process.platform === "win32";
+  return { tracked: ask(["ls-files", "--error-unmatch", "--", icase ? `:(icase)${rel}` : rel]), ignored: ask(["check-ignore", "-q", "--", rel]) };
+}

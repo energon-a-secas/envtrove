@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import type { Command } from "commander";
 import { loadConfig, saveConfig } from "../core/config.js";
 import * as c from "../core/crypto.js";
 import { parseDotenv, serializeDotenv } from "../core/dotenv.js";
 import { expandPath } from "../core/paths.js";
-import { findRepoRoot, isIgnored, isTracked, resolveLink, writeLink, LINK_FILE } from "../core/repo.js";
+import { findRepoRoot, gitState, resolveLink, writeLink, LINK_FILE } from "../core/repo.js";
 import { Session, type Project } from "../core/session.js";
 import { ago, ask, confirm, out, table } from "../core/ui.js";
 import { scanAll } from "../scan/discover.js";
@@ -70,16 +70,51 @@ export async function pull(s: Session, ctx: RepoCtx, opts: { out?: string; force
   const values = await s.values(p, ctx.env);
   const rel = opts.out ?? ".env";
   const target = path.join(ctx.repo, rel);
-  if (isTracked(ctx.repo, rel)) throw new Error(`${rel} is tracked by git; untrack it first (git rm --cached ${rel})`);
-  if (!isIgnored(ctx.repo, rel) && !opts.force) throw new Error(`${rel} is not git-ignored; add it to .gitignore (or pass --force)`);
+  // Outside a git repo there is nothing to ask, and the file counts as not ignored.
+  const { tracked, ignored } = fs.existsSync(path.join(ctx.repo, ".git")) ? gitState(ctx.repo, rel) : { tracked: false, ignored: false };
+  if (tracked) throw new Error(`${rel} is tracked by git; untrack it first (git rm --cached ${rel})`);
+  if (!ignored && !opts.force) throw new Error(`${rel} is not git-ignored; add it to .gitignore (or pass --force)`);
   const body = serializeDotenv(values, `written by envtrove pull from ${ctx.workspace}/${ctx.projectName} [${ctx.env}]\ndo not commit; edit with \`envtrove set\` or push changes back with \`envtrove push\``);
-  fs.writeFileSync(target, body, { mode: 0o600 });
-  try {
-    fs.chmodSync(target, 0o600);
-  } catch {
-    /* Windows: ACLs, not modes */
-  }
+  writeOwnerOnly(target, body);
   return { file: target, count: values.size };
+}
+
+/**
+ * Writes a file of values that only this user can read. The permissions are settled on a new
+ * temporary file before any value is written, then it replaces the target in one step, so no
+ * moment exists where the values sit in a file others can read (a process that had the old file
+ * open keeps the old contents). On Windows the file gets an access list naming this user alone.
+ */
+export function writeOwnerOnly(target: string, body: string): void {
+  const tmp = path.join(path.dirname(target), `.${path.basename(target)}.envtrove-${process.pid}-${Date.now()}.tmp`);
+  try {
+    const fd = fs.openSync(tmp, "wx", 0o600);
+    try {
+      if (process.platform === "win32") restrictToUser(tmp);
+      else fs.fchmodSync(fd, 0o600);
+      fs.writeSync(fd, body);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, target);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
+/** Windows: drops inherited permissions and grants this user, by account id, full control only. */
+function restrictToUser(file: string): void {
+  const sys = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+  const run = (exe: string, args: string[]) => execFileSync(path.join(sys, exe), args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  const sid = /"(S-1-[0-9-]+)"/.exec(run("whoami.exe", ["/user", "/fo", "csv", "/nh"]))?.[1];
+  if (!sid) throw new Error("cannot find this Windows account's id to make the file private (whoami /user)");
+  try {
+    run("icacls.exe", [file, "/inheritance:r", "/grant:r", `*${sid}:F`]);
+  } catch (e) {
+    throw new Error(`cannot make ${path.basename(file)} private to this account (icacls): ${(e as Error).message.split("\n")[0]}`);
+  }
 }
 
 export function register(program: Command) {
