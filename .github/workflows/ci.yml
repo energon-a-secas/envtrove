@@ -1,7 +1,10 @@
 name: ci
 on:
   push:
-    branches: [main]
+    # main as before, plus the owner's claude/** feature branches, so the desktop app is built
+    # (and its installers kept as artifacts) before anyone opens a pull request. A branch with an
+    # open pull request then runs twice, once per event; that is the price of the early build.
+    branches: [main, "claude/**"]
   pull_request:
 permissions:
   contents: read
@@ -25,3 +28,84 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: node dist/envtrove.mjs --help
+
+  # The desktop app (desktop/): checks, the sidecar smoke test, the Rust tests and an unsigned
+  # build for the runner's own architecture, with no updater artifacts. Signing and the
+  # universal macOS build happen only in release.yml.
+  desktop:
+    name: desktop app (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      # The root install comes first: the sidecar bundles the CLI's own src/.
+      - run: npm ci
+      - run: npm ci
+        working-directory: desktop
+      - name: Versions agree
+        run: node desktop/scripts/check-versions.mjs
+      - run: npm run typecheck
+        working-directory: desktop
+      - name: Release scripts (latest.json builder, SignPath configurations)
+        run: node --test desktop/scripts/*.test.mjs
+      - name: Build the UI and the sidecar
+        run: npm run build
+        working-directory: desktop
+      - name: Smoke-test the sidecar
+        run: node desktop/scripts/smoke-sidecar.mjs
+      # After the build on purpose: tauri-build wants the sidecar and the UI to exist.
+      - run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
+      - name: Build the app (unsigned NSIS and MSI)
+        if: runner.os == 'Windows'
+        run: npm run tauri -- build --ci --bundles nsis,msi
+        working-directory: desktop
+      - name: Build the app (unsigned .app)
+        if: runner.os == 'macOS'
+        run: npm run tauri -- build --ci --bundles app
+        working-directory: desktop
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: desktop-windows-x64
+          path: desktop/src-tauri/target/release/bundle/nsis/*.exe
+          retention-days: 7
+          if-no-files-found: error
+      # ditto keeps the bundle's symlinks, permissions and signatures, which a plain zip of the
+      # folder would not.
+      - name: Zip the app (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          arch=$(uname -m)
+          apps=(desktop/src-tauri/target/release/bundle/macos/*.app)
+          if [ "${#apps[@]}" != 1 ] || [ ! -d "${apps[0]}" ]; then
+            echo "::error::Expected one .app in desktop/src-tauri/target/release/bundle/macos/, found: ${apps[*]}"
+            exit 1
+          fi
+          ditto -c -k --keepParent "${apps[0]}" "Envtrove-macos-$arch.zip"
+          echo "MAC_ARCH=$arch" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: desktop-macos-${{ env.MAC_ARCH }}
+          path: Envtrove-macos-${{ env.MAC_ARCH }}.zip
+          retention-days: 7
+          if-no-files-found: error
