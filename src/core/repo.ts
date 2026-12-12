@@ -46,22 +46,33 @@ export function resolveLink(cfg: Config, repo: string): RepoLink {
 
 const sanitize = (s: string) => s.replace(/[^A-Za-z0-9_.-]/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 64) || "repo";
 
-let gitPath: string | undefined;
+let gitPath: { for: string | undefined; path: string } | undefined;
 /**
- * The git executable, or "" when there is none. Windows looks for a bare `git` in the working
- * directory before PATH, and git runs inside the repos envtrove scans, so a git.exe planted at the
- * top of one would run: on Windows, git is resolved from PATH's absolute folders only.
+ * The git executable, or "" when there is none. git runs inside the repos envtrove scans, so a
+ * `git` planted at the top of one must never run: Windows looks in the working directory before
+ * PATH, and elsewhere an empty or relative PATH entry means the working directory. So git is
+ * resolved from PATH's absolute folders only.
  */
 export function gitBinary(): string {
-  if (gitPath !== undefined) return gitPath;
-  if (process.platform !== "win32") return (gitPath = "git");
-  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+  const PATH = process.env.PATH;
+  if (gitPath && gitPath.for === PATH) return gitPath.path;
+  const name = process.platform === "win32" ? "git.exe" : "git";
+  let found = "";
+  for (const dir of (PATH ?? "").split(path.delimiter)) {
     const clean = dir.trim().replace(/^"|"$/g, "");
     if (!clean || !path.isAbsolute(clean)) continue;
-    const exe = path.join(clean, "git.exe");
-    if (fs.existsSync(exe)) return (gitPath = exe);
+    const exe = path.join(clean, name);
+    try {
+      if (!fs.statSync(exe).isFile()) continue;
+      if (process.platform !== "win32") fs.accessSync(exe, fs.constants.X_OK);
+      found = exe;
+      break;
+    } catch {
+      /* not here */
+    }
   }
-  return (gitPath = "");
+  gitPath = { for: PATH, path: found };
+  return found;
 }
 
 /**
@@ -88,27 +99,47 @@ export function git(cwd: string, args: string[]): string | null {
 export const isTracked = (repo: string, rel: string) => (git(repo, ["ls-files", "--error-unmatch", "--", rel]) ?? null) !== null;
 export const isIgnored = (repo: string, rel: string) => git(repo, ["check-ignore", "-q", "--", rel]) !== null;
 
-/**
- * Whether git tracks `rel` and whether it ignores it, for writing a file of values: unlike
- * isTracked and isIgnored, a git that cannot answer (missing, or refusing a repo it does not
- * trust) is an error, not a "no". Tracking is matched ignoring case: on a disk that ignores case
- * `.ENV` is the tracked `.env`, and on any other a false match only refuses. `trackedAs` is the
- * path as git has it, for the command that untracks it.
- */
-export function gitState(repo: string, rel: string): { tracked: boolean; ignored: boolean; trackedAs?: string } {
-  const cannot = () => new Error(`git could not say whether ${rel} is tracked or ignored in ${repo}; check that git is installed and trusts this repo`);
+/** A git runner for `repo` that has proved it can answer there, or an error saying it cannot. */
+function gitIn(repo: string, about: string) {
+  const cannot = () => new Error(`git could not say whether ${about} is tracked or ignored in ${repo}; check that git is installed and trusts this repo`);
   const bin = gitBinary();
-  const run = (args: string[]) => (bin ? spawnSync(bin, args, { cwd: repo, env: gitEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }) : null);
+  const run = (args: string[]) => {
+    const r = bin ? spawnSync(bin, args, { cwd: repo, env: gitEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 512 * 1024 * 1024 }) : null;
+    return r && !r.error ? r : null;
+  };
   // Exit 1 means "no" only from a git that works: the macOS /usr/bin/git stand-in exits 1 for
   // everything when the Command Line Tools are missing. So git first has to prove it runs here.
   const probe = run(["rev-parse", "--is-inside-work-tree"]);
-  if (!probe || probe.error || probe.status !== 0 || probe.stdout.trim() !== "true") throw cannot();
-  const ls = run(["ls-files", "-z", "--", `:(icase,literal)${rel}`]);
-  if (!ls || ls.error || ls.status !== 0) throw cannot();
-  // git prints NFC on macOS, while the disk may hold the name decomposed (NFD).
-  const key = (f: string) => f.normalize("NFC").toLowerCase();
-  const trackedAs = ls.stdout.split("\0").find((f) => f && key(f) === key(rel));
+  if (!probe || probe.status !== 0 || probe.stdout.trim() !== "true") throw cannot();
+  return { run, cannot };
+}
+
+/** git prints paths composed (NFC) on macOS while the disk may hold them decomposed; and case. */
+const pathKey = (f: string) => f.normalize("NFC").toLowerCase();
+
+/**
+ * The path under which `repo` tracks `rel`, matched ignoring case: on a disk that ignores case
+ * `.ENV` is the tracked `.env`, and on any other a false match only refuses. The whole index is
+ * listed and compared here, since git's own case folding covers ASCII only. Throws when git
+ * cannot answer.
+ */
+export function gitTracks(repo: string, rel: string): string | undefined {
+  const { run, cannot } = gitIn(repo, rel);
+  const ls = run(["ls-files", "-z"]);
+  if (!ls || ls.status !== 0) throw cannot();
+  return ls.stdout.split("\0").find((f) => f && pathKey(f) === pathKey(rel));
+}
+
+/**
+ * Whether git tracks `rel` and whether it ignores it, for writing a file of values: unlike
+ * isTracked and isIgnored, a git that cannot answer (missing, or refusing a repo it does not
+ * trust) is an error, not a "no". `trackedAs` is the path as git has it, for the command that
+ * untracks it.
+ */
+export function gitState(repo: string, rel: string): { tracked: boolean; ignored: boolean; trackedAs?: string } {
+  const trackedAs = gitTracks(repo, rel);
+  const { run, cannot } = gitIn(repo, rel);
   const ci = run(["check-ignore", "-q", "--", rel]);
-  if (!ci || ci.error || (ci.status !== 0 && ci.status !== 1)) throw cannot();
+  if (!ci || (ci.status !== 0 && ci.status !== 1)) throw cannot();
   return { tracked: trackedAs !== undefined, ignored: ci.status === 0, trackedAs };
 }

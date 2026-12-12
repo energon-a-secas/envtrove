@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { handle } from "../src/app/bridge";
 import { RelayStore, parseKeys } from "../src/app/relay";
@@ -120,6 +120,17 @@ describe("bridge operations", () => {
       fs.symlinkSync(path.join("..", "nowhere"), path.join(mono, "apps", ".env"));
       expect(await call("pull", { projectId: set1.projectId, env: "dev", dir: path.join(mono, "apps") })).toMatchObject({ ok: false });
       expect(fs.lstatSync(path.join(mono, "apps", ".env")).isSymbolicLink()).toBe(true);
+    }
+    // A repo nested in another does not hide a file the outer one tracks.
+    const outer = gitRepo(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-outer-")), "outer", { "sub/.env": "SECRET=\n" }, { ignore: [], track: ["sub/.env"] });
+    gitRepo(outer, "sub", {}, { ignore: [".env"] });
+    expect(await call("pull", { projectId: set1.projectId, env: "dev", dir: path.join(outer, "sub"), force: true })).toMatchObject({ ok: false, code: "tracked" });
+    expect(fs.readFileSync(path.join(outer, "sub", ".env"), "utf8")).toBe("SECRET=\n");
+    // macOS: a folder's inheritable access list does not reach the pulled file.
+    if (process.platform === "darwin") {
+      execFileSync("/bin/chmod", ["+a", "everyone allow read,file_inherit", repo]);
+      await ok("pull", { projectId: set1.projectId, env: "dev", dir: repo });
+      expect(execFileSync("/bin/ls", ["-le", path.join(repo, ".env")], { encoding: "utf8" })).not.toMatch(/allow/);
     }
     const loose = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-loose-"));
     expect(await call("pull", { projectId: set1.projectId, env: "dev", dir: loose })).toMatchObject({ ok: false, code: "not-ignored" });

@@ -6,7 +6,7 @@ import { loadConfig, saveConfig } from "../core/config.js";
 import * as c from "../core/crypto.js";
 import { parseDotenv, serializeDotenv } from "../core/dotenv.js";
 import { expandPath } from "../core/paths.js";
-import { findRepoRoot, gitState, resolveLink, writeLink, LINK_FILE } from "../core/repo.js";
+import { findRepoRoot, gitState, gitTracks, resolveLink, writeLink, LINK_FILE } from "../core/repo.js";
 import { Session, type Project } from "../core/session.js";
 import { ago, ask, confirm, out, table } from "../core/ui.js";
 import { scanAll } from "../scan/discover.js";
@@ -117,13 +117,23 @@ function canonical(file: string): string {
   }
 }
 
-/** Whether git tracks and ignores `file`, asked in the repo that holds it; null when no repo does. */
+/**
+ * Whether git tracks and ignores `file`, asked in the repo that holds it; null when no repo does.
+ * A repo nested in another (or in a home folder that is a repo) does not hide the file from the
+ * outer one, so every enclosing repo is asked whether it tracks the file too.
+ */
 function fileState(file: string): { tracked: boolean; ignored: boolean; trackedAs?: string; root: string; rel: string } | null {
-  // `file` is canonical, so the repo found above it is too, and the relative path never climbs out.
+  // `file` is canonical, so the repos found above it are too, and relative paths never climb out.
   const root = findRepoRoot(path.dirname(file));
   if (!root) return null;
-  const rel = path.relative(root, file).split(path.sep).join("/");
-  return { ...gitState(root, rel), root, rel };
+  const relTo = (r: string) => path.relative(r, file).split(path.sep).join("/");
+  const near = { ...gitState(root, relTo(root)), root, rel: relTo(root) };
+  if (near.tracked) return near;
+  for (let up = findRepoRoot(path.dirname(root)); up; up = findRepoRoot(path.dirname(up))) {
+    const trackedAs = gitTracks(up, relTo(up));
+    if (trackedAs !== undefined) return { ...near, tracked: true, trackedAs, root: up, rel: relTo(up) };
+  }
+  return near;
 }
 
 /**
@@ -138,7 +148,11 @@ export function writeOwnerOnly(target: string, body: string): void {
     const fd = fs.openSync(tmp, "wx", 0o600);
     try {
       if (process.platform === "win32") restrictToUser(tmp);
-      else fs.fchmodSync(fd, 0o600);
+      else {
+        fs.fchmodSync(fd, 0o600);
+        // macOS: a folder's inheritable access list still reaches a 0600 file; drop it.
+        if (process.platform === "darwin") execFileSync("/bin/chmod", ["-N", tmp], { stdio: "ignore" });
+      }
       fs.writeFileSync(fd, body); // loops until every byte is written, or throws
       fs.fsyncSync(fd);
     } finally {

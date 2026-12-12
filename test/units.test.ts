@@ -120,6 +120,29 @@ describe("gitState", () => {
     // macOS also finds it by its composed spelling (git's core.precomposeunicode).
     if (process.platform === "darwin") expect(gitState(repo, `${dir.normalize("NFC")}/.env`).tracked).toBe(true);
   });
+  it("sees a tracked path whose non-ASCII case differs on disk", () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "repo-case-"));
+    fs.mkdirSync(path.join(repo, "CAF\u00c9"));
+    fs.writeFileSync(path.join(repo, "CAF\u00c9", ".env"), "A=1\n");
+    const run = (...a: string[]) => execFileSync("git", a, { cwd: repo, stdio: "ignore" });
+    run("init", "-q");
+    run("add", "-f", "--", "CAF\u00c9/.env");
+    expect(gitState(repo, "caf\u00e9/.env")).toMatchObject({ tracked: true, trackedAs: "CAF\u00c9/.env" });
+  });
+  it.skipIf(process.platform === "win32")("never runs a git planted in the repo it asks about", () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "repo-planted-"));
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    const marker = path.join(repo, "ran");
+    fs.writeFileSync(path.join(repo, "git"), `#!/bin/sh\ntouch "${marker}"\nexit 1\n`, { mode: 0o755 });
+    const PATH = process.env.PATH;
+    process.env.PATH = `${path.delimiter}${PATH}`; // an empty entry, a common shell slip
+    try {
+      gitState(repo, ".env");
+    } finally {
+      process.env.PATH = PATH;
+    }
+    expect(fs.existsSync(marker)).toBe(false);
+  });
   it.skipIf(process.platform === "win32")("refuses to trust a git that exits 1 for everything", () => {
     const fake = fs.mkdtempSync(path.join(os.tmpdir(), "fake-git-"));
     fs.writeFileSync(path.join(fake, "git"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
