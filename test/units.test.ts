@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { parseDotenv, serializeDotenv } from "../src/core/dotenv";
 import { parseSchema, parseExample } from "../src/scan/schema";
@@ -107,6 +108,18 @@ describe("paths", () => {
 describe("gitState", () => {
   // The macOS /usr/bin/git stand-in exits 1 for every command when the Command Line Tools are
   // missing; that must read as "git cannot answer", never as "not tracked".
+  it("sees a tracked file whose folder name is stored decomposed", () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "repo-nfd-"));
+    const dir = "configuraci\u006f\u0301n"; // NFD
+    fs.mkdirSync(path.join(repo, dir));
+    fs.writeFileSync(path.join(repo, dir, ".env"), "A=1\n");
+    const run = (...a: string[]) => execFileSync("git", a, { cwd: repo, stdio: "ignore" });
+    run("init", "-q");
+    run("add", "-f", "--", `${dir}/.env`);
+    expect(gitState(repo, `${dir}/.env`).tracked).toBe(true);
+    // macOS also finds it by its composed spelling (git's core.precomposeunicode).
+    if (process.platform === "darwin") expect(gitState(repo, `${dir.normalize("NFC")}/.env`).tracked).toBe(true);
+  });
   it.skipIf(process.platform === "win32")("refuses to trust a git that exits 1 for everything", () => {
     const fake = fs.mkdtempSync(path.join(os.tmpdir(), "fake-git-"));
     fs.writeFileSync(path.join(fake, "git"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });

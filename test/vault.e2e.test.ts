@@ -202,6 +202,18 @@ describe("vault end to end", () => {
     execFileSync("git", ["add", "config.js"], { cwd: repo });
     const leaks = await guard(repo, { staged: true, fetch });
     expect(leaks).toEqual([{ file: "config.js", line: 1, name: "TOKEN", source: "vault:prod" }]);
+    // Under `git commit -a` the hook gets the commit's own index in GIT_INDEX_FILE, and
+    // .git/index is stale; the guard has to read the one it is given.
+    execFileSync("git", ["reset", "-q", "config.js"], { cwd: repo });
+    const index = path.join(repo, ".git", "next-index.lock");
+    fs.copyFileSync(path.join(repo, ".git", "index"), index);
+    execFileSync("git", ["add", "config.js"], { cwd: repo, env: { ...process.env, GIT_INDEX_FILE: index } });
+    process.env.GIT_INDEX_FILE = index;
+    try {
+      expect(await guard(repo, { staged: true, fetch })).toHaveLength(1);
+    } finally {
+      delete process.env.GIT_INDEX_FILE;
+    }
   });
 });
 

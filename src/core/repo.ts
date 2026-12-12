@@ -65,19 +65,21 @@ export function gitBinary(): string {
 }
 
 /**
- * Variables that point git at another repo, index or config (what `git rev-parse --local-env-vars`
- * lists; a hook gets GIT_DIR, for one) or change how it reads a path. Envtrove always means the
- * repo it runs git in, so they are dropped.
+ * Variables that tie git to one repo and its index (`git rev-parse --local-env-vars`; a hook gets
+ * GIT_DIR, and GIT_INDEX_FILE under `commit -a`) or change how it reads a path. gitState asks
+ * about files that may sit in another repo, so it drops them, keeping, as git itself does when it
+ * moves to another repo, the command-scope config from `git -c` (safe.directory, say). git() keeps
+ * them all: the pre-commit guard has to read the index the commit is being made from.
  */
-const REPO_ENV = /^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|PREFIX|IMPLICIT_WORK_TREE|CONFIG|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|NAMESPACE|SHALLOW_FILE|GRAFT_FILE|REPLACE_REF_BASE|NO_REPLACE_OBJECTS|(LITERAL|GLOB|NOGLOB|ICASE)_PATHSPECS)$/i;
-export const gitEnv = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([k]) => !REPO_ENV.test(k)));
+const REPO_ENV = /^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|PREFIX|IMPLICIT_WORK_TREE|CONFIG|NAMESPACE|SHALLOW_FILE|GRAFT_FILE|REPLACE_REF_BASE|NO_REPLACE_OBJECTS|(LITERAL|GLOB|NOGLOB|ICASE)_PATHSPECS)$/i;
+const gitEnv = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([k]) => !REPO_ENV.test(k)));
 
 /** Runs git and returns stdout, or null when git fails (not a repo, git missing). */
 export function git(cwd: string, args: string[]): string | null {
   const bin = gitBinary();
   if (!bin) return null;
   try {
-    return execFileSync(bin, args, { cwd, env: gitEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return execFileSync(bin, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   } catch {
     return null;
   }
@@ -103,7 +105,9 @@ export function gitState(repo: string, rel: string): { tracked: boolean; ignored
   if (!probe || probe.error || probe.status !== 0 || probe.stdout.trim() !== "true") throw cannot();
   const ls = run(["ls-files", "-z", "--", `:(icase,literal)${rel}`]);
   if (!ls || ls.error || ls.status !== 0) throw cannot();
-  const trackedAs = ls.stdout.split("\0").find((f) => f.toLowerCase() === rel.toLowerCase());
+  // git prints NFC on macOS, while the disk may hold the name decomposed (NFD).
+  const key = (f: string) => f.normalize("NFC").toLowerCase();
+  const trackedAs = ls.stdout.split("\0").find((f) => f && key(f) === key(rel));
   const ci = run(["check-ignore", "-q", "--", rel]);
   if (!ci || ci.error || (ci.status !== 0 && ci.status !== 1)) throw cannot();
   return { tracked: trackedAs !== undefined, ignored: ci.status === 0, trackedAs };
