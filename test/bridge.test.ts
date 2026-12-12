@@ -102,12 +102,20 @@ describe("bridge operations", () => {
       fs.symlinkSync(path.join(shared, ".env"), path.join(app, ".env"));
       expect(await call("pull", { projectId: set1.projectId, env: "dev", dir: app, force: true })).toMatchObject({ ok: false, code: "tracked" });
       expect(fs.readFileSync(path.join(shared, ".env"), "utf8")).toBe("SHARED=1\n");
-      // A link to a file in no repo is fine: no git can commit it.
+      // A git hook's GIT_DIR must not make git answer for another repo.
+      process.env.GIT_DIR = path.join(app, ".git");
+      try {
+        expect(await call("pull", { projectId: set1.projectId, env: "dev", dir: app, force: true })).toMatchObject({ ok: false, code: "tracked" });
+      } finally {
+        delete process.env.GIT_DIR;
+      }
+      // A link to a file in no repo needs force: a bare dotfiles repo may still track it.
       const outside = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-outside-"));
       fs.writeFileSync(path.join(outside, "app.env"), "");
       fs.rmSync(path.join(app, ".env"));
       fs.symlinkSync(path.join(outside, "app.env"), path.join(app, ".env"));
-      await ok("pull", { projectId: set1.projectId, env: "dev", dir: app });
+      expect(await call("pull", { projectId: set1.projectId, env: "dev", dir: app })).toMatchObject({ ok: false, code: "not-ignored" });
+      await ok("pull", { projectId: set1.projectId, env: "dev", dir: app, force: true });
       expect(fs.readFileSync(path.join(outside, "app.env"), "utf8")).toContain(`STRIPE_KEY=${SECRET}`);
       fs.symlinkSync(path.join("..", "nowhere"), path.join(mono, "apps", ".env"));
       expect(await call("pull", { projectId: set1.projectId, env: "dev", dir: path.join(mono, "apps") })).toMatchObject({ ok: false });

@@ -71,15 +71,18 @@ export async function pull(s: Session, ctx: RepoCtx, opts: { out?: string; force
   const rel = opts.out ?? ".env";
   const link = canonical(path.resolve(ctx.repo, rel));
   // A .env that is a link (to a shared file, say) is written through, as before. The link and the
-  // file it points at are each asked about in their own repo: git must not track either, whatever
-  // --force says, and must ignore the link. A target in no repo is one no git can commit.
+  // file it points at are each asked about in the repo that holds them: git must track neither,
+  // whatever --force says, and must ignore both unless forced. A file in no repo envtrove can find
+  // counts as not ignored, since a bare dotfiles repo may still track it.
   const target = realTarget(link);
-  const here = fileState(link);
-  if (here?.tracked) throw new Error(`${rel} is tracked by git; untrack it first (git rm --cached ${rel})`);
-  const there = target === link ? null : fileState(target);
-  if (there?.tracked) throw new Error(`${rel} links to ${target}, which is tracked by git in ${there.root}; untrack it there first (git rm --cached ${there.rel})`);
-  if (!opts.force && !here?.ignored) throw new Error(`${rel} is not git-ignored; add it to .gitignore (or pass --force)`);
-  if (!opts.force && there && !there.ignored) throw new Error(`${rel} links to ${target}, which is not git-ignored in ${there.root}; add it to that repo's .gitignore (or pass --force)`);
+  const checks = (target === link ? [link] : [link, target]).map((file) => ({ st: fileState(file), what: file === link ? rel : `${rel} links to ${target}, which` }));
+  for (const { st, what } of checks)
+    if (st?.tracked) throw new Error(`${what} is tracked by git in ${st.root}; untrack it there first (git rm --cached ${st.trackedAs ?? st.rel})`);
+  for (const { st, what } of checks) {
+    if (opts.force || st?.ignored) continue;
+    if (!st) throw new Error(`${what} is not git-ignored, being in no git repo; write it only if that is what you want (or pass --force)`);
+    throw new Error(`${what} is not git-ignored in ${st.root}; add ${st.rel} to that repo's .gitignore (or pass --force)`);
+  }
   const body = serializeDotenv(values, `written by envtrove pull from ${ctx.workspace}/${ctx.projectName} [${ctx.env}]\ndo not commit; edit with \`envtrove set\` or push changes back with \`envtrove push\``);
   writeOwnerOnly(target, body);
   return { file: target, count: values.size };
@@ -115,7 +118,7 @@ function canonical(file: string): string {
 }
 
 /** Whether git tracks and ignores `file`, asked in the repo that holds it; null when no repo does. */
-function fileState(file: string): { tracked: boolean; ignored: boolean; root: string; rel: string } | null {
+function fileState(file: string): { tracked: boolean; ignored: boolean; trackedAs?: string; root: string; rel: string } | null {
   // `file` is canonical, so the repo found above it is too, and the relative path never climbs out.
   const root = findRepoRoot(path.dirname(file));
   if (!root) return null;

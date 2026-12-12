@@ -64,12 +64,20 @@ export function gitBinary(): string {
   return (gitPath = "");
 }
 
+/**
+ * Variables that point git at another repo, index or config (what `git rev-parse --local-env-vars`
+ * lists; a hook gets GIT_DIR, for one) or change how it reads a path. Envtrove always means the
+ * repo it runs git in, so they are dropped.
+ */
+const REPO_ENV = /^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|PREFIX|IMPLICIT_WORK_TREE|CONFIG|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|NAMESPACE|SHALLOW_FILE|GRAFT_FILE|REPLACE_REF_BASE|NO_REPLACE_OBJECTS|(LITERAL|GLOB|NOGLOB|ICASE)_PATHSPECS)$/i;
+export const gitEnv = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([k]) => !REPO_ENV.test(k)));
+
 /** Runs git and returns stdout, or null when git fails (not a repo, git missing). */
 export function git(cwd: string, args: string[]): string | null {
   const bin = gitBinary();
   if (!bin) return null;
   try {
-    return execFileSync(bin, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return execFileSync(bin, args, { cwd, env: gitEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   } catch {
     return null;
   }
@@ -81,22 +89,22 @@ export const isIgnored = (repo: string, rel: string) => git(repo, ["check-ignore
 /**
  * Whether git tracks `rel` and whether it ignores it, for writing a file of values: unlike
  * isTracked and isIgnored, a git that cannot answer (missing, or refusing a repo it does not
- * trust) is an error, not a "no". On macOS and Windows the file system ignores case, so `.ENV`
- * is the tracked `.env`.
+ * trust) is an error, not a "no". Tracking is matched ignoring case: on a disk that ignores case
+ * `.ENV` is the tracked `.env`, and on any other a false match only refuses. `trackedAs` is the
+ * path as git has it, for the command that untracks it.
  */
-export function gitState(repo: string, rel: string): { tracked: boolean; ignored: boolean } {
+export function gitState(repo: string, rel: string): { tracked: boolean; ignored: boolean; trackedAs?: string } {
   const cannot = () => new Error(`git could not say whether ${rel} is tracked or ignored in ${repo}; check that git is installed and trusts this repo`);
   const bin = gitBinary();
-  const run = (args: string[]) => (bin ? spawnSync(bin, args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }) : null);
+  const run = (args: string[]) => (bin ? spawnSync(bin, args, { cwd: repo, env: gitEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }) : null);
   // Exit 1 means "no" only from a git that works: the macOS /usr/bin/git stand-in exits 1 for
   // everything when the Command Line Tools are missing. So git first has to prove it runs here.
   const probe = run(["rev-parse", "--is-inside-work-tree"]);
   if (!probe || probe.error || probe.status !== 0 || probe.stdout.trim() !== "true") throw cannot();
-  const ask = (args: string[]) => {
-    const r = run(args);
-    if (r && !r.error && (r.status === 0 || r.status === 1)) return r.status === 0;
-    throw cannot();
-  };
-  const icase = process.platform === "darwin" || process.platform === "win32";
-  return { tracked: ask(["ls-files", "--error-unmatch", "--", icase ? `:(icase)${rel}` : rel]), ignored: ask(["check-ignore", "-q", "--", rel]) };
+  const ls = run(["ls-files", "-z", "--", `:(icase,literal)${rel}`]);
+  if (!ls || ls.error || ls.status !== 0) throw cannot();
+  const trackedAs = ls.stdout.split("\0").find((f) => f.toLowerCase() === rel.toLowerCase());
+  const ci = run(["check-ignore", "-q", "--", rel]);
+  if (!ci || ci.error || (ci.status !== 0 && ci.status !== 1)) throw cannot();
+  return { tracked: trackedAs !== undefined, ignored: ci.status === 0, trackedAs };
 }
