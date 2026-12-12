@@ -82,20 +82,17 @@ pub fn sidecar_path() -> Result<PathBuf> {
 }
 
 /// A GUI app on macOS starts with PATH=/usr/bin:/bin:/usr/sbin:/sbin; the engine runs `git`, which
-/// people often install with Homebrew. Adds the usual folders (no-op elsewhere).
+/// people often install with Homebrew. Puts the usual folders first, as a terminal does, so a
+/// Homebrew git wins over /usr/bin/git, which only works with the Command Line Tools installed
+/// (no-op elsewhere).
 fn search_path() -> Option<std::ffi::OsString> {
     let current = std::env::var_os("PATH").unwrap_or_default();
     if !cfg!(target_os = "macos") {
         return Some(current);
     }
-    let mut parts: Vec<PathBuf> = std::env::split_paths(&current).collect();
-    for extra in ["/opt/homebrew/bin", "/usr/local/bin"] {
-        let p = PathBuf::from(extra);
-        if !parts.contains(&p) {
-            parts.push(p);
-        }
-    }
-    std::env::join_paths(parts).ok()
+    let first: Vec<PathBuf> = ["/opt/homebrew/bin", "/usr/local/bin"].iter().map(PathBuf::from).collect();
+    let rest = std::env::split_paths(&current).filter(|p| !first.contains(p));
+    std::env::join_paths(first.iter().cloned().chain(rest)).ok()
 }
 
 fn command(path: &PathBuf) -> Command {

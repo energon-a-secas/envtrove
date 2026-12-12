@@ -9,6 +9,16 @@ export function onboardingView(state: State, done: () => void): HTMLElement {
   switch (state.status) {
     case "pending":
       return pending(state, done);
+    case "error":
+      return h(
+        "section",
+        { class: "panel" },
+        h("h2", {}, "Cannot check this machine"),
+        h("p", {}, `This machine is set up for ${state.url}, but Envtrove could not read its state.`),
+        state.error ? h("p", { class: "error" }, state.error) : null,
+        h("p", { class: "hint" }, "If the system asked for the keychain, allow it and try again."),
+        button("Try again", done),
+      );
     case "unreachable":
       return h(
         "section",

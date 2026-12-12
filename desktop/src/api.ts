@@ -24,7 +24,8 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 
 const vault = <T>(op: string, args: Record<string, unknown> = {}) => call<T>("vault", { op, args });
 
-export type Status = "none" | "no-keys" | "pending" | "active" | "revoked" | "unknown" | "unreachable";
+/** "error" is the app's own: the state could not be checked for another reason (the keychain, say). */
+export type Status = "none" | "no-keys" | "pending" | "active" | "revoked" | "unknown" | "unreachable" | "error";
 export interface State {
   status: Status;
   url?: string;

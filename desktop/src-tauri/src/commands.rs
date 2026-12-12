@@ -3,6 +3,7 @@
 //! commands, so a value only ever leaves the engine on an explicit Reveal or Copy.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -67,25 +68,34 @@ pub async fn reveal_value(slot: Slot) -> Result<String, BridgeError> {
 pub async fn copy_value(slot: Slot) -> Result<u64, BridgeError> {
     let value = reveal(&slot).await?;
     let fail = |e: arboard::Error| BridgeError::new(format!("clipboard: {e}"), Some("clipboard"));
-    let mut cb = arboard::Clipboard::new().map_err(fail)?;
-    set_concealed(&mut cb, &value).map_err(fail)?;
-    if let Ok(mut pending) = PENDING_CLEAR.lock() {
-        *pending = Some(value.clone());
-    }
+    // Setting the clipboard and recording it happen under one lock, so the pending copy is always
+    // the one on the clipboard, and a timer never reads it halfway through another copy.
+    let generation = {
+        let mut pending = PENDING_CLEAR.lock().map_err(|_| BridgeError::new("clipboard: busy", Some("clipboard")))?;
+        let mut cb = arboard::Clipboard::new().map_err(fail)?;
+        set_concealed(&mut cb, &value).map_err(fail)?;
+        let generation = COPIES.fetch_add(1, Ordering::SeqCst) + 1;
+        *pending = Some((generation, value));
+        generation
+    };
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(CLIPBOARD_SECONDS));
-        clear_clipboard_if(|pending| pending == &value);
+        // Only this copy's timer: copying the same value again restarts its 45 seconds.
+        clear_clipboard_if(|copy| copy == generation);
     });
     Ok(CLIPBOARD_SECONDS)
 }
 
-/// The last value Copy put on the clipboard, until it is cleared, so quitting clears it too.
-static PENDING_CLEAR: Mutex<Option<String>> = Mutex::new(None);
+/// Copies made so far; each copy's timer clears only its own copy.
+static COPIES: AtomicU64 = AtomicU64::new(0);
 
-/// Clears the clipboard if it still holds the pending copied value and `which` picks it.
-fn clear_clipboard_if(which: impl Fn(&String) -> bool) {
+/// The last copy (its number and value) until it is cleared, so quitting clears it too.
+static PENDING_CLEAR: Mutex<Option<(u64, String)>> = Mutex::new(None);
+
+/// Clears the clipboard if it still holds the pending copy and `which` picks that copy's number.
+fn clear_clipboard_if(which: impl Fn(u64) -> bool) {
     let Ok(mut pending) = PENDING_CLEAR.lock() else { return };
-    let Some(value) = pending.take_if(|v| which(v)) else { return };
+    let Some((_, value)) = pending.take_if(|(copy, _)| which(*copy)) else { return };
     if let Ok(mut cb) = arboard::Clipboard::new() {
         if cb.get_text().is_ok_and(|now| now == value) {
             let _ = cb.clear();

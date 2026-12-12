@@ -6,7 +6,7 @@ code, pre, td, input, textarea, .meta, .phrase { user-select: text; -webkit-user
 .status { margin: 0; color: var(--muted); font-size: .85rem; display: flex; align-items: center; gap: 8px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
 .dot.active { background: var(--accent); }
-.dot.revoked, .dot.unknown, .dot.no-keys { background: var(--danger); }
+.dot.revoked, .dot.unknown, .dot.no-keys, .dot.error { background: var(--danger); }
 .banner:empty { display: none; }
 .banner { display: flex; justify-content: center; align-items: center; gap: 12px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--accent); }
 h2 { font-size: 1.15rem; margin: 0 0 10px; }

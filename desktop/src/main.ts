@@ -5,7 +5,7 @@ import { filesView } from "./files";
 import { machinesView } from "./machines";
 import { onboardingView } from "./onboarding";
 import { settingsView } from "./settings";
-import { busy, button, errorText, h, maskAll, problem } from "./ui";
+import { busy, button, codeOf, errorText, h, maskAll, problem } from "./ui";
 import { vaultView } from "./vault";
 
 type Tab = "vault" | "files" | "machines" | "settings";
@@ -34,7 +34,7 @@ function renderNav() {
   nav.replaceChildren(...TABS.map(([id, label]) => button(label, () => show(id), undefined, { "aria-current": app.tab === id ? "page" : undefined })));
   const s = app.state;
   const host = s.url ? s.url.replace(/^https?:\/\//, "") : "";
-  const word: Record<string, string> = { none: "not connected", active: "connected", pending: "waiting for approval", "no-keys": "keys missing", revoked: "revoked", unknown: "not in the vault", unreachable: "offline" };
+  const word: Record<string, string> = { none: "not connected", active: "connected", pending: "waiting for approval", "no-keys": "keys missing", revoked: "revoked", unknown: "not in the vault", unreachable: "offline", error: "cannot check" };
   status.replaceChildren(
     h("span", { class: `dot ${s.status}` }),
     s.status === "none" ? "Not connected" : `${s.deviceName ?? "this machine"} · ${host} · ${word[s.status] ?? s.status}`,
@@ -79,18 +79,20 @@ async function reloadEngine(): Promise<EngineInfo | null> {
 
 async function refresh() {
   main.replaceChildren(h("p", { class: "loading" }, "Loading..."));
-  try {
-    const [state] = await Promise.all([api.state(), reloadEngine()]);
-    app.state = state;
-  } catch (e) {
-    // Set up for a vault that answers with an error (a deleted deployment, a bad signature): show
-    // it as unreachable, which offers to try again or connect anew, never the first-run forms.
-    if (!app.engine?.url) {
-      renderNav();
-      main.replaceChildren(problem(e, () => void refresh()));
-      return;
-    }
-    app.state = { status: "unreachable", url: app.engine.url, deviceId: app.engine.deviceId ?? undefined, error: errorText(e) };
+  // Both finish before deciding, so the decision reads this refresh's engine info.
+  const [state] = await Promise.allSettled([api.state(), reloadEngine()]);
+  if (state.status === "fulfilled") app.state = state.value;
+  else if (!app.engine?.url) {
+    renderNav();
+    main.replaceChildren(problem(state.reason, () => void refresh()));
+    return;
+  } else {
+    // Set up, but the state could not be read. A vault that answered with an error (a deleted
+    // deployment, a bad signature) shows as unreachable, which offers to connect anew; anything
+    // else (a keychain that said no) only offers to try again. Never the first-run forms.
+    const code = codeOf(state.reason);
+    const vault = code === "vault-error" || code === "unreachable" || code === "timeout";
+    app.state = { status: vault ? "unreachable" : "error", url: app.engine.url, deviceId: app.engine.deviceId ?? undefined, error: errorText(state.reason) };
   }
   show(app.tab);
 }

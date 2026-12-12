@@ -36,7 +36,8 @@ export interface KeysReply {
 export type Result = { t: "result"; ok: true; data: unknown } | { t: "result"; ok: false; error: string; code?: ErrorCode };
 
 /** Error kinds the app reacts to; everything else is shown as the message. */
-export type ErrorCode = "not-ignored" | "tracked" | "unreachable" | "not-set-up" | "not-approved" | "bad-request";
+/** vault-error: the vault answered, with an error (a deleted deployment, a server fault). */
+export type ErrorCode = "not-ignored" | "tracked" | "unreachable" | "vault-error" | "not-set-up" | "not-approved" | "bad-request";
 
 export class BridgeError extends Error {
   constructor(public code: ErrorCode, message: string) {

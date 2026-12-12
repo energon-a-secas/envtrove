@@ -86,6 +86,12 @@ pub async fn install_update(app: AppHandle) -> Result<(), BridgeError> {
     if let Err(e) = update.install(&bytes) {
         // Keep it, so "Restart and update" can be tried again without downloading it again.
         pending.0.lock().unwrap().get_or_insert((update, bytes));
+        // The updater hides the windows before it starts the Windows installer; if that start
+        // fails, bring the window back, or the app keeps running out of sight.
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
         return Err(err(e));
     }
     Ok(())

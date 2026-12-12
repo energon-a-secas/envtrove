@@ -378,7 +378,7 @@ function refuseIfEnrolled(args: Args) {
 function classify(e: unknown): { error: string; code?: ErrorCode } {
   if (e instanceof BridgeError) return { error: e.message, code: e.code };
   const msg = e instanceof Error ? e.message : String(e);
-  if (e instanceof ApiError) return { error: `vault: ${msg}`, code: e.status === 0 ? "unreachable" : undefined };
+  if (e instanceof ApiError) return { error: `vault: ${msg}`, code: e.status === 0 ? "unreachable" : "vault-error" };
   if (/is not git-ignored/.test(msg)) return { error: msg, code: "not-ignored" };
   if (/is tracked by git/.test(msg)) return { error: msg, code: "tracked" };
   if (/not set up yet|run `envtrove setup`/.test(msg)) return { error: msg, code: "not-set-up" };
