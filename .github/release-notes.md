@@ -32,7 +32,7 @@ Values are encrypted on your machine; the vault only ever stores ciphertext. The
 Code signing policy: https://github.com/energon-a-secas/envtrove/blob/main/CODE_SIGNING_POLICY.md. Until signing is set up, the installers are unsigned (the release log says so):
 
 - **Windows:** SmartScreen warns on the first run: choose "More info", then "Run anyway". A signed installer shows "SignPath Foundation" as the publisher (right-click > Properties > Digital Signatures).
-- **Mac:** an unnotarized build is blocked the first time. On macOS 14 and earlier, right-click the app > Open. On macOS 15 and later, try to open it once, then System Settings > Privacy & Security > Open Anyway. Or run `xattr -dr com.apple.quarantine /Applications/Envtrove.app`.
+- **Mac:** an unnotarized build is blocked the first time. On macOS 14 and earlier, right-click the app > Open. On macOS 15 and later, try to open it once, choose Done, then System Settings > Privacy & Security > Open Anyway.
 
 **Keychain prompt.** Device keys live in the OS keychain (macOS Keychain, Windows Credential Manager) under the same entries the CLI uses, so a machine enrolled with the CLI is already enrolled in the app, and the other way round. On a Mac, the first time the app reads keys the CLI saved (or the CLI reads keys the app saved), macOS asks for permission: "Always Allow" stops it asking again. An unsigned build can ask again after an update.
 

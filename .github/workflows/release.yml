@@ -58,9 +58,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           pre=""
-          case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
+          notes=.github/release-notes.md
+          case "$GITHUB_REF_NAME" in *-*)
+            pre="--prerelease"
+            # releases/latest never points at a prerelease, so its download links would 404 here:
+            # point this release's notes at its own files.
+            notes="$RUNNER_TEMP/release-notes.md"
+            sed "s#/releases/latest/download/#/releases/download/$GITHUB_REF_NAME/#g" .github/release-notes.md > "$notes" ;;
+          esac
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft $pre \
-            --title "Envtrove $GITHUB_REF_NAME" --notes-file .github/release-notes.md
+            --title "Envtrove $GITHUB_REF_NAME" --notes-file "$notes"
           echo "id=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)" >> "$GITHUB_OUTPUT"
 
   build:
@@ -194,6 +201,11 @@ jobs:
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           if [ "$HAS_APPLE_CERT" != "true" ]; then
+            # Tauri leaves the bundle unsigned when it has no identity, and on Apple Silicon a
+            # downloaded unsigned app is reported as "damaged", with no way to open it. "-" is the
+            # ad-hoc identity: it signs the bundle and the sidecar (hardened runtime and
+            # entitlements included), so a downloader can open it from Privacy & Security instead.
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
             echo "::warning::APPLE_CERTIFICATE or APPLE_CERTIFICATE_PASSWORD is not set (docs/SIGNING.md): the macOS app is ad-hoc signed and not notarized."
             exit 0
           fi

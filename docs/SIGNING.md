@@ -11,7 +11,7 @@ Checked 2026-12-12 against SignPath Foundation's terms of that date.
 | Signature | What it does | Without it |
 |---|---|---|
 | Updater (`.sig` files, Tauri's minisign key) | Installed copies check it before installing an update, so only builds signed with this project's key can replace the app | No `.sig` files and no `latest.json`, so installed copies never see the release. A copy built while `plugins.updater.pubkey` was empty can never update itself: its users install a later version by hand, once |
-| Apple Developer ID and notarization | macOS opens the app without a warning and names who signed it | The app is ad-hoc signed and not notarized, and Gatekeeper blocks the first open: right-click > Open (macOS 14 and earlier), System Settings > Privacy & Security > Open Anyway (macOS 15 and later), or `xattr -dr com.apple.quarantine /Applications/Envtrove.app` |
+| Apple Developer ID and notarization | macOS opens the app without a warning and names who signed it | The app is ad-hoc signed and not notarized, and Gatekeeper blocks the first open: right-click > Open (macOS 14 and earlier), System Settings > Privacy & Security > Open Anyway (macOS 15 and later) |
 | Windows Authenticode, through SignPath Foundation | Windows shows "SignPath Foundation" as the publisher of the installers and the app | SmartScreen shows "Windows protected your PC" on first run: More info > Run anyway |
 
 The three are independent: Windows can be signed while macOS is not, and the other way round. A
