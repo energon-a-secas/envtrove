@@ -8,6 +8,7 @@ import { scanCode, scanDeployConfig } from "../src/scan/code";
 import { findLeaks } from "../src/commands/guard";
 import * as c from "../src/core/crypto";
 import { expandPath, isInside } from "../src/core/paths";
+import { gitState } from "../src/core/repo";
 
 describe("dotenv", () => {
   it("parses the usual forms", () => {
@@ -19,6 +20,10 @@ describe("dotenv", () => {
     const pem = "-----BEGIN PRIVATE KEY-----\nMIIBVQIBADANBgkqhkiG9w0BAQEFAASC\nc2VjcmV0c2VjcmV0c2VjcmV0==\n-----END PRIVATE KEY-----";
     const m = parseDotenv(`A=1\nJWT_KEY='${pem}'\nTPL=\`one\nB=two\`\nC='open\nD=4\n`);
     expect(Object.fromEntries(m)).toEqual({ A: "1", JWT_KEY: pem, TPL: "one\nB=two", C: "open", D: "4" });
+  });
+  it("leaves an unclosed quote on its own line when a later line merely holds the quote", () => {
+    const m = parseDotenv("DB_PASS='p@ss\nAPI_KEY=abc123\n# don't commit this file\nPORT=3000\nA='abc\nB='def'\nC='x\ny' # note\n");
+    expect(Object.fromEntries(m)).toEqual({ DB_PASS: "p@ss", API_KEY: "abc123", PORT: "3000", A: "abc", B: "def", C: "x\ny" });
   });
   it("round-trips awkward values", () => {
     const vals = new Map([["A", "plain"], ["B", 'q"uo\\te $x\nnl # hash'], ["C", ""], ["D", "a=b"]]);
@@ -96,5 +101,23 @@ describe("paths", () => {
     expect(expandPath("~/x")).toBe(path.join(os.homedir(), "x"));
     expect(isInside("/a/b", "/a/b/c")).toBe(true);
     expect(isInside("/a/b", "/a/bc")).toBe(false);
+  });
+});
+
+describe("gitState", () => {
+  // The macOS /usr/bin/git stand-in exits 1 for every command when the Command Line Tools are
+  // missing; that must read as "git cannot answer", never as "not tracked".
+  it.skipIf(process.platform === "win32")("refuses to trust a git that exits 1 for everything", () => {
+    const fake = fs.mkdtempSync(path.join(os.tmpdir(), "fake-git-"));
+    fs.writeFileSync(path.join(fake, "git"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "repo-"));
+    fs.mkdirSync(path.join(repo, ".git"));
+    const PATH = process.env.PATH;
+    process.env.PATH = fake;
+    try {
+      expect(() => gitState(repo, ".env")).toThrow(/git could not say/);
+    } finally {
+      process.env.PATH = PATH;
+    }
   });
 });

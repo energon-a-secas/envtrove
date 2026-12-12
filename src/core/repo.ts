@@ -85,11 +85,17 @@ export const isIgnored = (repo: string, rel: string) => git(repo, ["check-ignore
  * is the tracked `.env`.
  */
 export function gitState(repo: string, rel: string): { tracked: boolean; ignored: boolean } {
+  const cannot = () => new Error(`git could not say whether ${rel} is tracked or ignored in ${repo}; check that git is installed and trusts this repo`);
+  const bin = gitBinary();
+  const run = (args: string[]) => (bin ? spawnSync(bin, args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }) : null);
+  // Exit 1 means "no" only from a git that works: the macOS /usr/bin/git stand-in exits 1 for
+  // everything when the Command Line Tools are missing. So git first has to prove it runs here.
+  const probe = run(["rev-parse", "--is-inside-work-tree"]);
+  if (!probe || probe.error || probe.status !== 0 || probe.stdout.trim() !== "true") throw cannot();
   const ask = (args: string[]) => {
-    const bin = gitBinary();
-    const r = bin ? spawnSync(bin, args, { cwd: repo, stdio: "ignore" }) : null;
+    const r = run(args);
     if (r && !r.error && (r.status === 0 || r.status === 1)) return r.status === 0;
-    throw new Error(`git could not say whether ${rel} is tracked or ignored in ${repo}; check that git is installed and trusts this repo`);
+    throw cannot();
   };
   const icase = process.platform === "darwin" || process.platform === "win32";
   return { tracked: ask(["ls-files", "--error-unmatch", "--", icase ? `:(icase)${rel}` : rel]), ignored: ask(["check-ignore", "-q", "--", rel]) };

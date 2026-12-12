@@ -5,7 +5,7 @@ import type { Command } from "commander";
 import { loadConfig, saveConfig } from "../core/config.js";
 import * as c from "../core/crypto.js";
 import { parseDotenv, serializeDotenv } from "../core/dotenv.js";
-import { expandPath } from "../core/paths.js";
+import { expandPath, isInside } from "../core/paths.js";
 import { findRepoRoot, gitState, resolveLink, writeLink, LINK_FILE } from "../core/repo.js";
 import { Session, type Project } from "../core/session.js";
 import { ago, ask, confirm, out, table } from "../core/ui.js";
@@ -69,14 +69,39 @@ export async function pull(s: Session, ctx: RepoCtx, opts: { out?: string; force
   const p = await projectFor(s, ctx, false);
   const values = await s.values(p, ctx.env);
   const rel = opts.out ?? ".env";
-  const target = path.join(ctx.repo, rel);
+  const link = path.resolve(ctx.repo, rel);
+  // A .env that is a link (to a shared file, say) is written through, as before; both the link
+  // and the file it points at must pass the checks below.
+  const target = realTarget(link);
+  const repoReal = fs.realpathSync(ctx.repo);
+  const isRepo = fs.existsSync(path.join(ctx.repo, ".git"));
   // Outside a git repo there is nothing to ask, and the file counts as not ignored.
-  const { tracked, ignored } = fs.existsSync(path.join(ctx.repo, ".git")) ? gitState(ctx.repo, rel) : { tracked: false, ignored: false };
-  if (tracked) throw new Error(`${rel} is tracked by git; untrack it first (git rm --cached ${rel})`);
-  if (!ignored && !opts.force) throw new Error(`${rel} is not git-ignored; add it to .gitignore (or pass --force)`);
+  const state = (file: string) =>
+    isRepo && isInside(repoReal, file) ? gitState(repoReal, path.relative(repoReal, file).split(path.sep).join("/")) : { tracked: false, ignored: false };
+  // The link's path as seen from the repo's real path (macOS temp folders sit behind /var -> /private/var).
+  const checks = [state(path.join(repoReal, path.relative(path.resolve(ctx.repo), link)))];
+  if (target !== link) checks.push(state(target));
+  if (checks.some((c) => c.tracked)) throw new Error(`${rel} is tracked by git; untrack it first (git rm --cached ${rel})`);
+  if (!checks.every((c) => c.ignored) && !opts.force) throw new Error(`${rel} is not git-ignored; add it to .gitignore (or pass --force)`);
   const body = serializeDotenv(values, `written by envtrove pull from ${ctx.workspace}/${ctx.projectName} [${ctx.env}]\ndo not commit; edit with \`envtrove set\` or push changes back with \`envtrove push\``);
   writeOwnerOnly(target, body);
   return { file: target, count: values.size };
+}
+
+/** The file a path names, following links; a link to nowhere is refused rather than replaced. */
+function realTarget(file: string): string {
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(file);
+  } catch {
+    return file; // does not exist yet
+  }
+  if (!st.isSymbolicLink()) return file;
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    throw new Error(`${file} is a link to a file that does not exist; remove the link or create its target first`);
+  }
 }
 
 /**
@@ -92,7 +117,7 @@ export function writeOwnerOnly(target: string, body: string): void {
     try {
       if (process.platform === "win32") restrictToUser(tmp);
       else fs.fchmodSync(fd, 0o600);
-      fs.writeSync(fd, body);
+      fs.writeFileSync(fd, body); // loops until every byte is written, or throws
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);

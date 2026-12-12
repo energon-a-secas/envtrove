@@ -86,6 +86,20 @@ describe("bridge operations", () => {
     await ok("pull", { projectId: set1.projectId, env: "dev", dir: repo });
     if (process.platform !== "win32") expect(fs.statSync(path.join(repo, ".env")).mode & 0o777).toBe(0o600);
     expect(fs.readdirSync(repo).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+    // A .env that links to a shared one is written through, and stays a link.
+    if (process.platform !== "win32") {
+      // Outside the home folder, so the find further down does not see it.
+      const mono = gitRepo(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-mono-")), "mono", {}, { ignore: [".env"] });
+      fs.mkdirSync(path.join(mono, "apps", "web"), { recursive: true });
+      fs.writeFileSync(path.join(mono, ".env"), "OLD=1\n");
+      fs.symlinkSync(path.join("..", "..", ".env"), path.join(mono, "apps", "web", ".env"));
+      await ok("pull", { projectId: set1.projectId, env: "dev", dir: path.join(mono, "apps", "web") });
+      expect(fs.lstatSync(path.join(mono, "apps", "web", ".env")).isSymbolicLink()).toBe(true);
+      expect(fs.readFileSync(path.join(mono, ".env"), "utf8")).toContain(`STRIPE_KEY=${SECRET}`);
+      fs.symlinkSync(path.join("..", "nowhere"), path.join(mono, "apps", ".env"));
+      expect(await call("pull", { projectId: set1.projectId, env: "dev", dir: path.join(mono, "apps") })).toMatchObject({ ok: false });
+      expect(fs.lstatSync(path.join(mono, "apps", ".env")).isSymbolicLink()).toBe(true);
+    }
     const loose = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-loose-"));
     expect(await call("pull", { projectId: set1.projectId, env: "dev", dir: loose })).toMatchObject({ ok: false, code: "not-ignored" });
     expect(await ok("pull", { projectId: set1.projectId, env: "dev", dir: loose, force: true })).toMatchObject({ count: 2, inRepo: false });
