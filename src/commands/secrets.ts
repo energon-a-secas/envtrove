@@ -5,7 +5,7 @@ import type { Command } from "commander";
 import { loadConfig, saveConfig } from "../core/config.js";
 import * as c from "../core/crypto.js";
 import { parseDotenv, serializeDotenv } from "../core/dotenv.js";
-import { expandPath, isInside } from "../core/paths.js";
+import { expandPath } from "../core/paths.js";
 import { findRepoRoot, gitState, resolveLink, writeLink, LINK_FILE } from "../core/repo.js";
 import { Session, type Project } from "../core/session.js";
 import { ago, ask, confirm, out, table } from "../core/ui.js";
@@ -69,20 +69,17 @@ export async function pull(s: Session, ctx: RepoCtx, opts: { out?: string; force
   const p = await projectFor(s, ctx, false);
   const values = await s.values(p, ctx.env);
   const rel = opts.out ?? ".env";
-  const link = path.resolve(ctx.repo, rel);
-  // A .env that is a link (to a shared file, say) is written through, as before; both the link
-  // and the file it points at must pass the checks below.
+  const link = canonical(path.resolve(ctx.repo, rel));
+  // A .env that is a link (to a shared file, say) is written through, as before. The link and the
+  // file it points at are each asked about in their own repo: git must not track either, whatever
+  // --force says, and must ignore the link. A target in no repo is one no git can commit.
   const target = realTarget(link);
-  const repoReal = fs.realpathSync(ctx.repo);
-  const isRepo = fs.existsSync(path.join(ctx.repo, ".git"));
-  // Outside a git repo there is nothing to ask, and the file counts as not ignored.
-  const state = (file: string) =>
-    isRepo && isInside(repoReal, file) ? gitState(repoReal, path.relative(repoReal, file).split(path.sep).join("/")) : { tracked: false, ignored: false };
-  // The link's path as seen from the repo's real path (macOS temp folders sit behind /var -> /private/var).
-  const checks = [state(path.join(repoReal, path.relative(path.resolve(ctx.repo), link)))];
-  if (target !== link) checks.push(state(target));
-  if (checks.some((c) => c.tracked)) throw new Error(`${rel} is tracked by git; untrack it first (git rm --cached ${rel})`);
-  if (!checks.every((c) => c.ignored) && !opts.force) throw new Error(`${rel} is not git-ignored; add it to .gitignore (or pass --force)`);
+  const here = fileState(link);
+  if (here?.tracked) throw new Error(`${rel} is tracked by git; untrack it first (git rm --cached ${rel})`);
+  const there = target === link ? null : fileState(target);
+  if (there?.tracked) throw new Error(`${rel} links to ${target}, which is tracked by git in ${there.root}; untrack it there first (git rm --cached ${there.rel})`);
+  if (!opts.force && !here?.ignored) throw new Error(`${rel} is not git-ignored; add it to .gitignore (or pass --force)`);
+  if (!opts.force && there && !there.ignored) throw new Error(`${rel} links to ${target}, which is not git-ignored in ${there.root}; add it to that repo's .gitignore (or pass --force)`);
   const body = serializeDotenv(values, `written by envtrove pull from ${ctx.workspace}/${ctx.projectName} [${ctx.env}]\ndo not commit; edit with \`envtrove set\` or push changes back with \`envtrove push\``);
   writeOwnerOnly(target, body);
   return { file: target, count: values.size };
@@ -98,10 +95,32 @@ function realTarget(file: string): string {
   }
   if (!st.isSymbolicLink()) return file;
   try {
-    return fs.realpathSync(file);
+    return fs.realpathSync.native(file);
   } catch {
     throw new Error(`${file} is a link to a file that does not exist; remove the link or create its target first`);
   }
+}
+
+/**
+ * A path with its folder spelled as it is on disk: links in the folder resolved (macOS temp
+ * folders sit behind /var -> /private/var) and, on case-insensitive disks, the stored case, so
+ * paths compared with it agree. The last part is kept as given, since it may itself be a link.
+ */
+function canonical(file: string): string {
+  try {
+    return path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file));
+  } catch {
+    return file;
+  }
+}
+
+/** Whether git tracks and ignores `file`, asked in the repo that holds it; null when no repo does. */
+function fileState(file: string): { tracked: boolean; ignored: boolean; root: string; rel: string } | null {
+  // `file` is canonical, so the repo found above it is too, and the relative path never climbs out.
+  const root = findRepoRoot(path.dirname(file));
+  if (!root) return null;
+  const rel = path.relative(root, file).split(path.sep).join("/");
+  return { ...gitState(root, rel), root, rel };
 }
 
 /**

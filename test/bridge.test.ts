@@ -96,6 +96,19 @@ describe("bridge operations", () => {
       await ok("pull", { projectId: set1.projectId, env: "dev", dir: path.join(mono, "apps", "web") });
       expect(fs.lstatSync(path.join(mono, "apps", "web", ".env")).isSymbolicLink()).toBe(true);
       expect(fs.readFileSync(path.join(mono, ".env"), "utf8")).toContain(`STRIPE_KEY=${SECRET}`);
+      // A link into another repo that tracks its target is refused even when forced.
+      const shared = gitRepo(path.dirname(mono), "shared", { ".env": "SHARED=1\n" }, { ignore: [], track: [".env"] });
+      const app = gitRepo(path.dirname(mono), "app", {}, { ignore: [".env"] });
+      fs.symlinkSync(path.join(shared, ".env"), path.join(app, ".env"));
+      expect(await call("pull", { projectId: set1.projectId, env: "dev", dir: app, force: true })).toMatchObject({ ok: false, code: "tracked" });
+      expect(fs.readFileSync(path.join(shared, ".env"), "utf8")).toBe("SHARED=1\n");
+      // A link to a file in no repo is fine: no git can commit it.
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-outside-"));
+      fs.writeFileSync(path.join(outside, "app.env"), "");
+      fs.rmSync(path.join(app, ".env"));
+      fs.symlinkSync(path.join(outside, "app.env"), path.join(app, ".env"));
+      await ok("pull", { projectId: set1.projectId, env: "dev", dir: app });
+      expect(fs.readFileSync(path.join(outside, "app.env"), "utf8")).toContain(`STRIPE_KEY=${SECRET}`);
       fs.symlinkSync(path.join("..", "nowhere"), path.join(mono, "apps", ".env"));
       expect(await call("pull", { projectId: set1.projectId, env: "dev", dir: path.join(mono, "apps") })).toMatchObject({ ok: false });
       expect(fs.lstatSync(path.join(mono, "apps", ".env")).isSymbolicLink()).toBe(true);
