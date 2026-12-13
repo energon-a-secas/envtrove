@@ -1,5 +1,6 @@
 // Shared bits for the views. The DOM helpers are the web dashboard's (web/src/dom.ts): every
 // string from the vault goes in as text, never as HTML.
+import { createElement, type IconNode } from "lucide";
 import { h, toast } from "../../web/src/dom";
 import { AppError } from "./api";
 
@@ -94,3 +95,9 @@ export function maskAll() {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) maskAll();
 });
+
+export const icon = (node: IconNode, size = 18) => createElement(node, { width: size, height: size, "stroke-width": 1.8, "aria-hidden": "true" });
+export function decorated(node: IconNode, b: HTMLButtonElement) {
+  b.prepend(icon(node));
+  return b;
+}

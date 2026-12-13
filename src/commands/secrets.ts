@@ -122,7 +122,7 @@ function canonical(file: string): string {
  * A repo nested in another (or in a home folder that is a repo) does not hide the file from the
  * outer one, so every enclosing repo is asked whether it tracks the file too.
  */
-function fileState(file: string): { tracked: boolean; ignored: boolean; trackedAs?: string; root: string; rel: string } | null {
+export function fileState(file: string): { tracked: boolean; ignored: boolean; trackedAs?: string; root: string; rel: string } | null {
   // `file` is canonical, so the repos found above it are too, and relative paths never climb out.
   const root = findRepoRoot(path.dirname(file));
   if (!root) return null;
@@ -142,7 +142,7 @@ function fileState(file: string): { tracked: boolean; ignored: boolean; trackedA
  * moment exists where the values sit in a file others can read (a process that had the old file
  * open keeps the old contents). On Windows the file gets an access list naming this user alone.
  */
-export function writeOwnerOnly(target: string, body: string): void {
+export function writeOwnerOnly(target: string, body: string, createOnly = false): void {
   const tmp = path.join(path.dirname(target), `.${path.basename(target)}.envtrove-${process.pid}-${Date.now()}.tmp`);
   try {
     const fd = fs.openSync(tmp, "wx", 0o600);
@@ -158,7 +158,11 @@ export function writeOwnerOnly(target: string, body: string): void {
     } finally {
       fs.closeSync(fd);
     }
-    fs.renameSync(tmp, target);
+    if (createOnly) {
+      // Publish the complete file only if the name is still free.
+      fs.linkSync(tmp, target);
+      fs.unlinkSync(tmp);
+    } else fs.renameSync(tmp, target);
   } catch (e) {
     fs.rmSync(tmp, { force: true });
     throw e;

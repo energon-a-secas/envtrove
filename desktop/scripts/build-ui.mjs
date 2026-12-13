@@ -12,6 +12,7 @@ const watch = process.argv.includes("--watch");
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 const copy = () => {
+  fs.copyFileSync(path.join(root, "src", "folder.svg"), path.join(out, "folder.svg"));
   fs.copyFileSync(path.join(root, "index.html"), path.join(out, "index.html"));
   fs.copyFileSync(path.join(root, "..", "web", "style.css"), path.join(out, "style.css"));
   fs.copyFileSync(path.join(root, "src", "app.css"), path.join(out, "app.css"));

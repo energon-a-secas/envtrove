@@ -16,7 +16,8 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
-    "@tauri-apps/plugin-process": "^2.4.0"
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "lucide": "^1.91.0"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",

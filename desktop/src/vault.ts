@@ -1,5 +1,6 @@
 // The vault browser: projects, environments and variable names. A value appears only after
 // Reveal (masked again after 30 seconds) or goes straight to the clipboard with Copy.
+import { category, filters } from "./credentials";
 import { NAME_RE, SLUG_RE } from "../../convex/lib/protocol";
 import { api, type Device, type Project, type Slot, type Variable } from "./api";
 import { ago, busy, button, codeOf, confirmBox, errorText, field, fill, h, modal, onMaskAll, problem, table, toast, when } from "./ui";
@@ -9,6 +10,9 @@ const MASK = "••••••••";
 
 interface Ctx {
   defaultEnv: string;
+  discover: () => void;
+  projectId?: string;
+  env?: string;
 }
 
 export function vaultView(ctx: Ctx): HTMLElement {
@@ -16,7 +20,7 @@ export function vaultView(ctx: Ctx): HTMLElement {
   const detail = h("section", { class: "detail", "aria-live": "polite" });
   let selected: string | null = null;
 
-  async function loadProjects(select?: string): Promise<void> {
+  async function loadProjects(select?: string, env?: string): Promise<void> {
     let want: Project | undefined;
     let failed: unknown = null;
     await fill(side, async () => {
@@ -37,6 +41,7 @@ export function vaultView(ctx: Ctx): HTMLElement {
         "div",
         {},
         button("New variable", () => setDialog(null, ctx.defaultEnv)),
+        button("Import from files", ctx.discover, "small"),
         projects.length ? list : h("p", { class: "empty" }, "The vault is empty."),
       );
     });
@@ -46,8 +51,8 @@ export function vaultView(ctx: Ctx): HTMLElement {
       detail.replaceChildren();
       return;
     }
-    if (want) await openProject(want);
-    else detail.replaceChildren(h("p", { class: "empty" }, "No projects yet. Add a variable, or run `envtrove import` in a repo to bring its .env files in."));
+    if (want) await openProject(want, env);
+    else detail.replaceChildren(h("p", { class: "empty" }, "No projects yet. Add a variable, or import from Files."));
   }
 
   async function openProject(p: Project, env?: string): Promise<void> {
@@ -68,14 +73,18 @@ export function vaultView(ctx: Ctx): HTMLElement {
         button("Set variable", () => setDialog(p, current)),
         button("Pull to a folder...", () => pullDialog(p, envs.length ? envs : [current], current), "small"),
       );
-      const rows = vars.map((v) => variableRow(p, current, v));
+      const content = h("div");
+      const search = filters(vars.map(v => v.name), "Search credentials", matches => {
+        const rows = vars.filter(v => matches("", [v.name])).map(v => variableRow(p, current, v));
+        content.replaceChildren(rows.length ? table(["Name", "Value", "Version", "Updated", ""], rows) : h("p", { class: "empty" }, vars.length ? "No matches." : "No variables in " + current + "."));
+      });
       return h(
         "div",
         {},
         h("h2", {}, `${p.workspace}/${p.name}`),
         tabs,
         actions,
-        rows.length ? table(["Name", "Value", "Version", "Updated", ""], rows) : h("p", { class: "empty" }, `No variables in ${current}.`),
+        search, content,
       );
     });
   }
@@ -113,7 +122,7 @@ export function vaultView(ctx: Ctx): HTMLElement {
       toast(`Deleted ${v.name}.`);
       await openProject(p, env);
     }), "small danger", { "aria-label": `Delete ${v.name}` });
-    return [h("code", {}, v.name), cell, `v${v.version}`, h("span", { title: when(v.createdAt) }, ago(v.createdAt)), h("span", { class: "actions" }, reveal, copy, history, del)];
+    return [h("div", {}, h("code", {}, v.name), h("small", {}, category(v.name))), cell, `v${v.version}`, h("span", { title: when(v.createdAt) }, ago(v.createdAt)), h("span", { class: "actions" }, reveal, copy, history, del)];
   }
 
   function setDialog(p: Project | null, env: string) {
@@ -149,7 +158,7 @@ export function vaultView(ctx: Ctx): HTMLElement {
           close();
           toast(`Saved ${name.value} v${r.version}${r.createdProject ? " in a new project" : ""}.`);
           selected = r.projectId;
-          if (r.createdProject || !p) await loadProjects(r.projectId);
+          if (r.createdProject || !p) await loadProjects(r.projectId, envIn.value);
           else await openProject(p, envIn.value);
         } catch (e) {
           err.textContent = errorText(e);
@@ -234,6 +243,6 @@ export function vaultView(ctx: Ctx): HTMLElement {
     ]);
   }
 
-  void loadProjects();
+  void loadProjects(ctx.projectId, ctx.env);
   return h("div", { class: "split" }, side, detail);
 }

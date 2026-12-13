@@ -1,24 +1,27 @@
 // Envtrove desktop UI: tabs over the vault, this machine's files, the vault's machines and the
 // app's settings. Everything goes through ./api; nothing here stores a value.
+import { libraryView } from "./library";
+import { CircleHelp, HardDrive, Vault, FolderSearch, Monitor, Settings2, Layers, RefreshCw } from "lucide";
 import { api, type AppInfo, type EngineInfo, type State, type UpdateInfo } from "./api";
 import { filesView } from "./files";
 import { machinesView } from "./machines";
 import { onboardingView } from "./onboarding";
 import { settingsView } from "./settings";
-import { busy, button, codeOf, errorText, h, maskAll, problem } from "./ui";
+import { icon, busy, button, codeOf, errorText, h, maskAll, problem } from "./ui";
 import { vaultView } from "./vault";
 
-type Tab = "vault" | "files" | "machines" | "settings";
+type Tab = "library" | "vault" | "files" | "machines" | "settings";
 const TABS: [Tab, string][] = [
-  ["vault", "Vault"],
   ["files", "Files"],
+  ["library", "Local library"],
+  ["vault", "Vault"],
   ["machines", "Machines"],
   ["settings", "Settings"],
 ];
 const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000;
 
 const app = {
-  tab: "vault" as Tab,
+  tab: "files" as Tab,
   state: { status: "none" } as State,
   info: null as AppInfo | null,
   engine: null as EngineInfo | null,
@@ -30,14 +33,24 @@ const nav = document.getElementById("tabs")!;
 const status = document.getElementById("status")!;
 const banner = document.getElementById("banner")!;
 
+document.getElementById("brand")!.prepend(icon(Layers, 29));
+const icons = { library: HardDrive, vault: Vault, files: FolderSearch, machines: Monitor, settings: Settings2 };
 function renderNav() {
-  nav.replaceChildren(...TABS.map(([id, label]) => button(label, () => show(id), undefined, { "aria-current": app.tab === id ? "page" : undefined })));
+  nav.replaceChildren(...TABS.map(([id, label]) => {
+    const b = button(label, () => show(id), undefined, { "aria-current": app.tab === id ? "page" : undefined });
+    b.prepend(icon(icons[id], 19));
+    return b;
+  }));
+  const tour = button("Walkthrough", b => void busy(b, () => api.openLink("tour")), "tour");
+  tour.prepend(icon(CircleHelp, 18));
+  nav.append(tour);
   const s = app.state;
   const host = s.url ? s.url.replace(/^https?:\/\//, "") : "";
   const word: Record<string, string> = { none: "not connected", active: "connected", pending: "waiting for approval", "no-keys": "keys missing", revoked: "revoked", unknown: "not in the vault", unreachable: "offline", error: "cannot check" };
   status.replaceChildren(
     h("span", { class: `dot ${s.status}` }),
-    s.status === "none" ? "Not connected" : `${s.deviceName ?? "this machine"} · ${host} · ${word[s.status] ?? s.status}`,
+    h("span", {}, s.status === "none" ? "Not connected" : (word[s.status] ?? s.status).replace(/^./, c => c.toUpperCase())),
+    host ? h("small", {}, host) : "",
   );
 }
 
@@ -54,18 +67,23 @@ function renderBanner() {
   );
 }
 
-function show(tab: Tab) {
+function show(tab: Tab, projectId?: string, env?: string) {
   maskAll();
   app.tab = tab;
   renderNav();
   const s = app.state;
   let view: HTMLElement;
-  if (tab === "files") view = filesView({ state: s, engine: app.engine, reloadEngine });
+  if (tab === "library") view = libraryView(() => show("files"), projectId);
+  else if (tab === "files") view = filesView({ openLibrary: path => show("library", path), state: s, engine: app.engine, reloadEngine, openVault: (id, e) => show("vault", id, e) });
   else if (tab === "settings" && app.info) view = settingsView({ info: app.info, engine: app.engine, state: s, checkNow: checkUpdates });
   else if (tab === "machines") view = s.status === "active" ? machinesView() : h("section", { class: "panel" }, h("p", {}, "Connect this machine to a vault first, in the Vault tab."));
-  else if (tab === "vault") view = s.status === "active" ? vaultView({ defaultEnv: app.engine?.defaultEnv ?? "dev" }) : onboardingView(s, () => void refresh());
+  else if (tab === "vault") view = s.status === "active" ? vaultView({ projectId, env, discover: () => show("files"), defaultEnv: app.engine?.defaultEnv ?? "dev" }) : onboardingView(s, () => void refresh());
   else view = h("p", { class: "loading" }, "Loading...");
-  main.replaceChildren(view);
+  const title = { library: "Local library", files: "File discovery", vault: "Credential vault", machines: "Machines", settings: "Settings" };
+  const retry = button("", () => void refresh(), "small", { title: "Refresh connection", "aria-label": "Refresh connection" });
+  retry.append(icon(RefreshCw, 16));
+  main.replaceChildren(h("div", { class: "between heading" }, h("h1", {}, title[tab]), h("div", { class: "device" }, icon(Monitor, 16), s.deviceName || "This machine", retry)), view);
+  window.scrollTo(0, 0);
 }
 
 async function reloadEngine(): Promise<EngineInfo | null> {
@@ -77,7 +95,9 @@ async function reloadEngine(): Promise<EngineInfo | null> {
   return app.engine;
 }
 
+let started = false;
 async function refresh() {
+  maskAll();
   main.replaceChildren(h("p", { class: "loading" }, "Loading..."));
   // Both finish before deciding, so the decision reads this refresh's engine info.
   const [state] = await Promise.allSettled([api.state(), reloadEngine()]);
@@ -94,6 +114,8 @@ async function refresh() {
     const vault = code === "vault-error" || code === "unreachable" || code === "timeout";
     app.state = { status: vault ? "unreachable" : "error", url: app.engine.url, deviceId: app.engine.deviceId ?? undefined, error: errorText(state.reason) };
   }
+  if (app.tab === "files" && !started && app.state.status !== "none") app.tab = "vault";
+  started = true;
   show(app.tab);
 }
 

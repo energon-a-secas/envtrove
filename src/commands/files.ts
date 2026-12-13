@@ -33,8 +33,8 @@ async function maybeSession(cfg: Config, offline?: boolean): Promise<Session | u
   }
 }
 
-export async function findFiles(cfg: Config, starts: string[], s?: Session) {
-  const files = hunt(starts);
+export async function findFiles(cfg: Config, starts: string[], s?: Session, maxDepth?: number) {
+  const files = hunt(starts, { maxDepth });
   const idx = indexOf(files);
   const withFp = s ? idx.map((f, i) => ({ ...f, fingerprints: Object.fromEntries([...files[i].values].map(([k, v]) => [k, c.fingerprint(s.fingerprintKey, v)])) })) : undefined;
   await saveInventory("files", idx, s, withFp);

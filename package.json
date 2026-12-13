@@ -48,7 +48,8 @@
     "commander": "^15.1.0",
     "convex": "^1.51.2",
     "libsodium-wrappers-sumo": "^0.8.4",
-    "smol-toml": "^1.9.1"
+    "smol-toml": "^1.9.1",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@edge-runtime/vm": "^5.0.0",

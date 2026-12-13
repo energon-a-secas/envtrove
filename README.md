@@ -1,5 +1,9 @@
 # envtrove
 
+[Desktop walkthrough](https://energon-a-secas.github.io/envtrove/#walkthrough) ·
+[Download for macOS or Windows](https://github.com/energon-a-secas/envtrove/releases/tag/v0.2.0-rc.3) ·
+[Vault dashboard](https://energon-a-secas.github.io/envtrove/dashboard/)
+
 Find, organize and sync every `.env` file you own, across all your machines, without trusting a
 server with the values.
 
@@ -138,8 +142,8 @@ window over the same engine as the CLI, with nothing else to install.
 
 | System | Download |
 |---|---|
-| Windows | [`Envtrove-windows-x64-setup.exe`](https://github.com/energon-a-secas/envtrove/releases/latest/download/Envtrove-windows-x64-setup.exe) (installs for your user, no admin), or [`Envtrove-windows-x64.msi`](https://github.com/energon-a-secas/envtrove/releases/latest/download/Envtrove-windows-x64.msi) for managed installs |
-| macOS | [`Envtrove-macos-universal.dmg`](https://github.com/energon-a-secas/envtrove/releases/latest/download/Envtrove-macos-universal.dmg): open it and drag Envtrove to Applications |
+| Windows | [`Envtrove-windows-x64-setup.exe`](https://github.com/energon-a-secas/envtrove/releases/download/v0.2.0-rc.3/Envtrove-windows-x64-setup.exe) (installs for your user, no admin), or [`Envtrove-windows-x64.msi`](https://github.com/energon-a-secas/envtrove/releases/download/v0.2.0-rc.3/Envtrove-windows-x64.msi) for managed installs |
+| macOS | [`Envtrove-macos-universal.dmg`](https://github.com/energon-a-secas/envtrove/releases/download/v0.2.0-rc.3/Envtrove-macos-universal.dmg): open it and drag Envtrove to Applications |
 
 Until code signing is set up the installers are unsigned, so the first open warns: on Windows
 choose "More info", then "Run anyway"; on a Mac, right-click the app > Open (macOS 14 and
@@ -155,9 +159,22 @@ What it does:
   and clears it after 45 seconds. Set and delete variables, see a variable's history as
   fingerprints and restore an earlier version, and pull a `.env` into a folder you pick (owner-only
   file, refused when git tracks it, a warning when git does not ignore it).
-- **Files.** Find, search and tidy this machine's `.env` files in your roots, a folder you pick or
-  your home folder. Works with no vault; with one, find and tidy send the names-only index unless
-  you tick "keep this to myself".
+- **Files.** Enter a folder path, browse to one, or choose a saved path. Under **Scan options &
+  saved paths**, choose how deep to search and use **Check issues** to flag Git exposure and
+  conflicting values. Scans recognize dotenv assignments in files such as `.env.local`,
+  `prod.env`, `.dev.vars.staging`, `.flaskenv` and `.envrc`. Shell commands never run.
+  The desktop scan works offline by default. Paths and names remain in the local inventory shared
+  with the CLI. An online inventory report can share that metadata with the vault.
+  Templates, examples and default files are hidden in results and name searches by default.
+  Use the two **Include** checkboxes to show them. They stay in the index for reference.
+- **Local library.** Choose **Add locally** on a scan result or create a project directly in
+  **Local library**. This works without a Convex deployment. See the local workflow below.
+- **Vault import.** Connect a vault, then choose **Import to vault** in **Files**. Review the
+  workspace, project and environment, select up to 500 names and click **Import selected**.
+  Values are encrypted on this machine. The original file stays in place. Templates are excluded
+  and existing or deleted names are skipped. Use **Set variable** to deliberately update a value.
+  In **Vault**, filter credentials by name or inferred type and use **Pull to a folder** to
+  write the selected environment to a custom file. Pull writes the whole environment.
 - **Machines.** Approve a machine by its code, revoke one, and see each machine's gaps.
 - **Updates.** Checks GitHub at start-up and every 6 hours (off in Settings) and installs only
   updates signed with the project's key.
@@ -166,7 +183,32 @@ The app and the CLI share one machine identity: the same settings folder and the
 entries, so a machine enrolled with one is enrolled in the other. The log (Settings > Logs) holds
 operation names, outcomes and timings, never a value.
 
-How it is built: a [Tauri 2](https://tauri.app) shell (`desktop/src-tauri/`, Rust) around a plain
+### Shared settings for local projects
+
+1. Create a library in **Local library** at `~/envtrove/.envs`, or choose another folder.
+   The file is YAML with an encrypted payload. Envtrove uses Argon2id to derive the key and
+   XChaCha20-Poly1305 to encrypt the project names, settings, values and destinations.
+   Edit these in the app. Back up the file and keep the passphrase separately. A lost
+   passphrase cannot be recovered. The app remembers the library path and locks when
+   switching sections or five minutes after the last library operation.
+2. Use **Import from scan** to review and select variables from one file, or **New project**
+   to start empty. For example, put `blog` and `shop` in category `personal`, environment
+   `dev`. Use **Set default** for a shared setting like `LOG_LEVEL`. Both projects inherit
+   it. Use **Override** to give one project a different value. Production stays separate.
+   Keep credentials specific to each project unless sharing is intentional.
+3. Open **Value comparison** to see identical nonempty values, including ones stored under
+   different names. A second list shows names with different values in one category and
+   environment. An intentional override can appear here. Neither list displays the values.
+4. Use **Sync to folder** and preview the changes before writing. Sync writes plaintext
+   to a Git-ignored file such as `.env.local` with owner-only permissions. Pick a fresh
+   filename for the first sync. Envtrove refuses manual files, edited outputs and symlinks.
+   It remembers the last destination per project and environment. **Changes since last sync**
+   flags library edits that affect previously synced projects. Preview again to check the
+   actual destination. There is no background watcher or automatic upload.
+
+### Desktop implementation
+
+The desktop app uses a [Tauri 2](https://tauri.app) shell (`desktop/src-tauri/`, Rust) around a plain
 TypeScript UI (`desktop/src/`). The vault work runs in a sidecar, `envtrove-bridge`: the engine's
 own code (`src/app/`, over the same functions the CLI commands call) compiled into one executable
 with Node's [single executable applications](https://nodejs.org/api/single-executable-applications.html).

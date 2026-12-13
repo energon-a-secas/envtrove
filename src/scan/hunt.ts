@@ -1,6 +1,8 @@
 // Finds every .env-style file under the given folders, whether or not it sits in a repo you
 // configured, and builds a names-only index of them. Values are read into memory to compare
 // files with each other and with the vault, and never written anywhere.
+import { isTemplate } from "./templates.js";
+export { isTemplate };
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,17 +15,16 @@ const SKIP_DIRS = new Set([
   ".m2", ".docker", ".Trash", "Library", "AppData", "Applications", "Pictures", "Music", "Movies", "Videos", ".local",
   ".vscode-server", ".cursor-server", "go", "snap",
 ]);
-const TEMPLATE = /\.(example|sample|template|dist|schema|defaults)$/i;
 
 /** True for file names that hold environment variables. */
 export function isEnvFile(name: string): boolean {
-  return /^\.env(\..+)?$/i.test(name) || /\.env$/i.test(name) || name === ".dev.vars" || name === ".envrc" || name === ".flaskenv";
+  return /^\.env(\..+)?$/i.test(name) || /\.env$/i.test(name) || /^\.dev\.vars(\..+)?$/i.test(name) || name === ".envrc" || name === ".flaskenv";
 }
-export const isTemplate = (name: string) => TEMPLATE.test(name);
 
 /** Which vault environment a file most likely belongs to, from its name. */
 export function envFromFile(name: string): string {
-  const n = name.toLowerCase().replace(/^\.env\.?/, "").replace(/\.local$/, "").replace(/\.env$/, "");
+  if (name === ".envrc" || name === ".flaskenv") return "dev";
+  const n = name.toLowerCase().replace(/^\.dev\.vars\.?/, "").replace(/^\.env\.?/, "").replace(/\.local$/, "").replace(/\.env$/, "");
   if (/^(prod|production|live)$/.test(n)) return "prod";
   if (/^(stag|staging|preprod|uat)$/.test(n)) return "staging";
   if (/^(test|testing|ci)$/.test(n)) return "test";

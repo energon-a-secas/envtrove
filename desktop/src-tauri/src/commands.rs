@@ -19,7 +19,7 @@ use crate::updates;
 /// Operations the UI may run through `vault`. `reveal` is deliberately absent.
 const OPS: &[&str] = &[
     "info", "state", "setup", "enroll", "recover", "projects", "envs", "variables", "set", "unset", "history", "restore",
-    "linkFor", "pull", "rootsAdd", "rootsRemove", "find", "search", "tidy", "devices", "approve", "revoke", "machines",
+    "linkFor", "pull", "rootsAdd", "rootsRemove", "find", "lastScan", "library", "importFile", "search", "tidy", "devices", "approve", "revoke", "machines",
 ];
 
 /// How long a copied value stays on the clipboard if nothing replaced it.
@@ -201,6 +201,7 @@ pub fn app_info(app: AppHandle) -> AppInfo {
 #[tauri::command]
 pub fn open_link(app: AppHandle, which: String) -> Result<(), BridgeError> {
     let url = match which.as_str() {
+        "tour" => "https://energon-a-secas.github.io/envtrove/#walkthrough",
         "docs" => "https://github.com/energon-a-secas/envtrove#readme",
         "security" => "https://github.com/energon-a-secas/envtrove#security-model",
         "releases" => "https://github.com/energon-a-secas/envtrove/releases",

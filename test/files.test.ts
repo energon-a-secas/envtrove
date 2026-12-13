@@ -30,8 +30,9 @@ function layout(home: string) {
 
 describe("finding .env files", () => {
   it("recognises env file names and their environments", () => {
-    for (const n of [".env", ".env.local", ".env.production", "prod.env", ".dev.vars", ".envrc"]) expect(isEnvFile(n)).toBe(true);
+    for (const n of [".env", ".env.local", ".env.production", "prod.env", ".dev.vars", ".dev.vars.staging", ".envrc"]) expect(isEnvFile(n)).toBe(true);
     for (const n of ["env.ts", ".environment", "README.md"]) expect(isEnvFile(n)).toBe(false);
+    expect([".dev.vars.staging", ".dev.vars.production", ".flaskenv", ".envrc"].map(envFromFile)).toEqual(["staging", "prod", "dev", "dev"]);
     expect([".env", ".env.local", ".env.development.local", ".env.production", ".env.staging", ".env.test", ".dev.vars", "prod.env", ".env.preview"].map(envFromFile)).toEqual([
       "dev", "dev", "dev", "prod", "staging", "test", "dev", "prod", "preview",
     ]);

@@ -160,7 +160,7 @@ describe("bridge operations", () => {
 
     // Find, search and tidy report names to the vault and never values.
     a.use();
-    gitRepo(a.home, "blog", { ".env": `TOKEN=${SECRET}\n` }, { ignore: [".env"] });
+    const blog = gitRepo(a.home, "blog", { ".env": `TOKEN=${SECRET}\nUNSELECTED=${SECRET2}\n`, ".env.sample": "PLACEHOLDER=demo\n" }, { ignore: [".env"] });
     const found = await ok("find", { paths: [a.home] });
     expect(found.reported).toBe(true);
     expect(found.files.map((f: any) => f.name)).toEqual(expect.arrayContaining([".env"]));
@@ -170,8 +170,111 @@ describe("bridge operations", () => {
     expect(tidied.findings.map((f: any) => f.kind)).toContain("shared-value");
     expect((await ok("machines"))[0]).toMatchObject({ device: "mac" });
 
+    const scan = await ok("lastScan");
+    const source = scan.files.find((f: any) => f.names.includes("TOKEN"));
+    const batch = { path: source.path, mtime: source.mtime, names: ["TOKEN"], workspace: "personal", project: "blog", env: "test" };
+    expect(await call("importFile", { ...batch, names: ["OTHER"] })).toMatchObject({ ok: false });
+    expect(await call("importFile", { ...batch, mtime: 0 })).toMatchObject({ ok: false });
+    const template = scan.files.find((f: any) => f.name === ".env.sample");
+    expect(await call("importFile", { ...batch, path: template.path, mtime: template.mtime, names: ["PLACEHOLDER"] })).toMatchObject({ ok: false });
+    const imported = await ok("importFile", batch);
+    expect(imported).toMatchObject({ imported: 1, skipped: [] });
+    const slot = { projectId: imported.projectId, env: "test", name: "TOKEN" };
+    expect(await ok("reveal", slot)).toEqual({ value: SECRET });
+    expect((await ok("variables", slot)).map((v: any) => v.name)).toEqual(["TOKEN"]);
+    await ok("set", { ...slot, value: SECRET2 });
+    expect(await ok("importFile", batch)).toMatchObject({ imported: 0, skipped: ["TOKEN"] });
+    expect(await ok("reveal", slot)).toEqual({ value: SECRET2 });
+    await ok("unset", slot);
+    expect(await ok("importFile", batch)).toMatchObject({ imported: 0, skipped: ["TOKEN"] });
+    const original = path.join(blog, ".env");
+    expect(fs.readFileSync(original, "utf8")).toBe(`TOKEN=${SECRET}\nUNSELECTED=${SECRET2}\n`);
+    fs.utimesSync(original, new Date(0), new Date(0));
+    expect(await call("importFile", batch)).toMatchObject({ ok: false, code: "bad-request" });
+    expect((await ok("find", { paths: [a.home], maxDepth: 0, offline: true })).files).toEqual([]);
+    expect(await call("find", { paths: [a.home], maxDepth: -1 })).toMatchObject({ ok: false });
+
     const all = results.join("\n") + (await dumpDb(t));
     for (const v of [SECRET, SECRET2]) expect(all).not.toContain(v);
+  });
+
+  it("keeps a local library encrypted, scopes defaults, and syncs only reviewed outputs", async () => {
+    const m = machine("library");
+    m.use();
+    const passphrase = "example-library-test-passphrase";
+    const library = path.join(m.home, "shared", ".envs");
+    const source = gitRepo(m.home, "demo", {
+      ".env": `API_TOKEN=${SECRET}\nEXCLUDED=${SECRET2}\n`,
+      ".env.default": "A=1\n", ".env.example.local": "B=1\n",
+    });
+    const dest = gitRepo(m.home, "dest", {});
+    const find = await handle({ op: "find", args: { paths: [source], offline: true } });
+    if (!find.ok) throw new Error(find.error);
+    const files = (find.data as any).files;
+    expect(files.filter((f: any) => f.template)).toHaveLength(2);
+    const file = files.find((f: any) => !f.template);
+    const profile = { category: "apps", env: "dev", project: "demo" };
+    let revision = "";
+    const call = async (action: string, params: Record<string, unknown> = {}, fail = false) => {
+      const result = await handle({ op: "library", args: { library, passphrase, revision, ...profile, action, ...params } });
+      for (const secret of [SECRET, SECRET2, passphrase]) expect(JSON.stringify(result)).not.toContain(secret);
+      if (fail) {
+        expect(result.ok).toBe(false);
+        return;
+      }
+      if (!result.ok) throw new Error(result.error);
+      const data = result.data as any;
+      revision = data.revision;
+      return data;
+    };
+    await call("create");
+    await call("create", {}, true);
+    await call("open", { passphrase: "wrong-password-123" }, true);
+    const initial = revision;
+    const shared = { project: "", name: "DEFAULT_TOKEN", value: SECRET };
+    await call("set", shared);
+    await call("set", { ...shared, revision: initial }, true);
+    await call("set", { ...shared, env: "prod", name: "PROD_ONLY", value: SECRET2 });
+    const imported = await call("import", { names: ["API_TOKEN"], path: file.path, mtime: file.mtime });
+    expect(imported.profiles.at(-1)).toMatchObject({ names: ["API_TOKEN"], inherited: ["DEFAULT_TOKEN"] });
+    expect(imported.reused).toHaveLength(1);
+    const overridden = await call("set", { name: "DEFAULT_TOKEN", value: SECRET2 });
+    expect(overridden.conflicts).toEqual(["apps/dev · DEFAULT_TOKEN"]);
+    expect(overridden.profiles.at(-1).inherited).toEqual([]);
+    await call("project", { project: "demo2" });
+    const stored = fs.readFileSync(library, "utf8");
+    for (const secret of [SECRET, SECRET2, passphrase, "API_TOKEN"]) expect(stored).not.toContain(secret);
+    if (process.platform !== "win32") expect(fs.statSync(library).mode & 0o777).toBe(0o600);
+    await call("open");
+    const output = { dir: dest, file: ".env.local" };
+    const target = path.join(dest, output.file);
+    await call("preview", { dir: dest, file: ".env.unsafe" }, true);
+    await call("preview", { dir: dest, file: "../.env" }, true);
+    const { preview } = await call("preview", output);
+    expect(preview.added.sort()).toEqual(["API_TOKEN", "DEFAULT_TOKEN"]);
+    expect(fs.existsSync(target)).toBe(false);
+    await call("sync", { ...output, token: "stale" }, true);
+    await call("sync", { ...output, token: preview.token });
+    expect((await call("open")).profiles.find((p: any) => p.project === "demo").destination).toEqual({ dir: fs.realpathSync.native(dest), file: output.file });
+    expect(fs.readFileSync(target, "utf8")).toContain("DEFAULT_TOKEN=" + SECRET2);
+    const changed = await call("remove", { name: "DEFAULT_TOKEN" });
+    expect(changed.profiles.find((p: any) => p.project === "demo").pending).toBe(true);
+    const next = await call("preview", output);
+    expect(next.preview.changed).toEqual(["DEFAULT_TOKEN"]);
+    await call("sync", { ...output, token: next.preview.token });
+    expect(fs.readFileSync(target, "utf8")).toContain("DEFAULT_TOKEN=" + SECRET + "\n");
+    expect((await call("open")).profiles.some((p: any) => p.pending)).toBe(false);
+    await call("remove", { project: "", name: "DEFAULT_TOKEN" });
+    await call("remove", { name: "API_TOKEN" });
+    const empty = await call("preview", output);
+    expect(empty.preview.removed.sort()).toEqual(["API_TOKEN", "DEFAULT_TOKEN"]);
+    await call("sync", { ...output, token: empty.preview.token });
+    expect(fs.readFileSync(target, "utf8")).not.toContain(SECRET);
+    fs.writeFileSync(target, "MANUAL=1\n");
+    await call("preview", output, true);
+    expect(fs.readFileSync(target, "utf8")).toEqual("MANUAL=1\n");
+    fs.writeFileSync(library, "format: invalid\nsecret: " + SECRET);
+    await call("open", {}, true);
   });
 
   it("finds, searches and tidies with no vault, and refuses to scan from nowhere", async () => {

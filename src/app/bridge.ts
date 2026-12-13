@@ -16,7 +16,9 @@ import { deviceCode } from "../core/ui.js";
 import { approve, enrollRequest, recoverSelf, revoke, setup } from "../commands/devices.js";
 import { findFiles, tidy } from "../commands/files.js";
 import { pull } from "../commands/secrets.js";
-import { envFromFile, indexOf, type FileIndex } from "../scan/hunt.js";
+import { localLibrary } from "./library.js";
+import { parseDotenv } from "../core/dotenv.js";
+import { isEnvFile, isTemplate, envFromFile, indexOf, type FileIndex } from "../scan/hunt.js";
 import { searchIndex } from "../scan/search.js";
 import { NAME_RE, SLUG_RE } from "../../convex/lib/protocol.js";
 import { BridgeError, type ErrorCode, type Request } from "./protocol.js";
@@ -46,6 +48,13 @@ function int(args: Args, key: string): number {
   if (typeof v !== "number" || !Number.isInteger(v) || v < 1) throw new BridgeError("bad-request", `invalid ${key}`);
   return v;
 }
+function depth(args: Args): number {
+  const n = args.maxDepth ?? 8;
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 16)
+    throw new BridgeError("bad-request", "Choose a scan depth between 0 and 16.");
+  return n;
+}
+
 function paths(args: Args): string[] {
   const v = args.paths ?? [];
   if (!Array.isArray(v) || v.some((p) => typeof p !== "string" || p === "")) throw new BridgeError("bad-request", "invalid paths");
@@ -103,6 +112,38 @@ async function projectById(s: Session, projectId: string): Promise<Project> {
 const INTEGRATIONS = (p: Project) => p.workspace === "envtrove" && p.name === "integrations";
 
 type DeviceRow = { id: string; name: string; kind?: string; status: string; signPub: string; createdAt: number; lastSeenAt: number | null };
+
+function reviewedValues(args: Args): Map<string, string> {
+  const source = str(args, "path");
+  const file = (readInventory().files?.items as FileIndex | undefined)?.find(f => f.path === source);
+  const names = args.names;
+  if (!file || file.template || !isEnvFile(file.name) || isTemplate(file.name) || file.mtime !== args.mtime)
+    throw new BridgeError("bad-request", "Scan this file again before importing.");
+  if (!Array.isArray(names) || !names.length || names.length > 500 || new Set(names).size !== names.length ||
+      names.some(n => typeof n !== "string" || !NAME_RE.test(n) || !file.names.includes(n)))
+    throw new BridgeError("bad-request", "Select 1 to 500 valid variable names from this file.");
+  const abs = source.startsWith("~/") ? path.join(os.homedir(), source.slice(2)) : path.normalize(source);
+  const stale = new BridgeError("bad-request", "File changed or unavailable. Scan again before importing.");
+  if (!path.isAbsolute(abs) || path.basename(abs) !== file.name) throw stale;
+  let values: Map<string, string>;
+  try {
+    const st = fs.lstatSync(abs);
+    if (!st.isFile() || st.mtimeMs !== file.mtime || st.size > 512 * 1024) throw stale;
+    const fd = fs.openSync(abs, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      const check = fs.fstatSync(fd);
+      if (check.dev !== st.dev || check.ino !== st.ino || check.size !== st.size || check.mtimeMs !== st.mtimeMs) throw stale;
+      values = parseDotenv(fs.readFileSync(fd, "utf8"));
+      if (fs.fstatSync(fd).mtimeMs !== file.mtime) throw stale;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    throw stale;
+  }
+  if (names.some(n => !values.has(n))) throw stale;
+  return new Map(names.map(name => [name, values.get(name)!]));
+}
 
 // ---- operations ----
 
@@ -288,13 +329,42 @@ export const ops: Record<string, Op> = {
     const cfg = loadConfig();
     const { starts, label } = scope(cfg, args);
     const s = await maybeOpen(ctx, bool(args, "offline"));
-    const files = await findFiles(cfg, starts, s);
+    const files = await findFiles(cfg, starts, s, depth(args));
     return {
       scope: label,
       starts,
       reported: !!s,
       files: indexOf(files).map((f) => ({ ...f, env: f.template ? null : envFromFile(f.name) })),
     };
+  },
+
+  async library(args) {
+    return localLibrary(args, reviewedValues);
+  },
+
+  async lastScan() {
+    const scan = readInventory().files;
+    if (!scan) return null;
+    return { scannedAt: scan.scannedAt, files: (scan.items as FileIndex).map(f => ({ ...f, env: f.template ? null : envFromFile(f.name) })) };
+  },
+
+  // Read one reviewed file inside the engine. Keep the batch within one version-checked write.
+  async importFile(args, ctx) {
+    const workspace = str(args, "workspace", SLUG_RE);
+    const project = str(args, "project", SLUG_RE);
+    const env = str(args, "env", SLUG_RE);
+    const values = reviewedValues(args);
+    const s = await open(ctx);
+    const { project: target } = await s.ensureProject(workspace, project);
+    const current = await s.read(target, env);
+    const changes = new Map<string, string>();
+    const skipped: string[] = [];
+    for (const name of values.keys()) {
+      if (current.has(name)) skipped.push(name);
+      else changes.set(name, values.get(name)!);
+    }
+    if (changes.size) await s.write(target, env, changes, current);
+    return { projectId: target.projectId, imported: changes.size, skipped };
   },
 
   /** `envtrove search`: the last find on this machine, or every machine's last report. */
@@ -315,7 +385,7 @@ export const ops: Record<string, Op> = {
     const cfg = loadConfig();
     const { starts, label } = scope(cfg, args);
     const s = await maybeOpen(ctx, bool(args, "offline"));
-    const files = await findFiles(cfg, starts, s);
+    const files = await findFiles(cfg, starts, s, depth(args));
     const staleDays = typeof args.staleDays === "number" && args.staleDays > 0 ? args.staleDays : 180;
     return { scope: label, starts, reported: !!s, files: files.length, findings: await tidy(cfg, files, s, staleDays) };
   },

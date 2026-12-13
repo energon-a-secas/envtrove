@@ -1,6 +1,7 @@
 // The only file in the UI that talks to the Rust side. Vault and file work goes through the
 // `vault` command to the envtrove engine; values come back only from `revealValue`, and
 // `copyValue` puts one on the clipboard without it ever reaching this page.
+import type { LibraryView } from "../../src/app/library-types";
 import { invoke } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 
@@ -61,7 +62,7 @@ export interface Settings { checkUpdates: boolean }
 export interface AppInfo { version: string; os: string; arch: string; logsDir: string | null; updatesConfigured: boolean; settings: Settings }
 export interface UpdateInfo { version: string; currentVersion: string; notes: string | null; date: string | null }
 /** Where find and tidy look: chosen folders, the home folder, or (neither) the configured roots. */
-export interface Scope { paths?: string[]; home?: boolean; offline?: boolean }
+export interface Scope { maxDepth?: number; paths?: string[]; home?: boolean; offline?: boolean }
 export interface Slot { projectId: string; env: string; name: string }
 
 export const api = {
@@ -87,6 +88,10 @@ export const api = {
 
   rootsAdd: (name: string, path: string) => vault<object>("rootsAdd", { name, path }),
   rootsRemove: (name: string) => vault<object>("rootsRemove", { name }),
+  library: (args: Record<string, unknown>) => vault<LibraryView>("library", args),
+  lastScan: () => vault<{ scannedAt: number; files: IndexedFile[] } | null>("lastScan"),
+  importFile: (a: { path: string; mtime: number; names: string[]; workspace: string; project: string; env: string }) =>
+    vault<{ projectId: string; imported: number; skipped: string[] }>("importFile", { ...a }),
   find: (scope: Scope) => vault<FindResult>("find", { ...scope }),
   search: (pattern: string, allMachines = false) => vault<SearchResult>("search", { pattern, allMachines }),
   tidy: (scope: Scope) => vault<TidyResult>("tidy", { ...scope }),
@@ -99,7 +104,7 @@ export const api = {
   pickFolder: (title?: string) => call<string | null>("pick_folder", { title }),
   appInfo: () => call<AppInfo>("app_info"),
   saveSettings: (settings: Settings) => call<void>("settings_save", { settings }),
-  openLink: (which: "docs" | "security" | "releases" | "issues" | "convex") => call<void>("open_link", { which }),
+  openLink: (which: "tour" | "docs" | "security" | "releases" | "issues" | "convex") => call<void>("open_link", { which }),
   openLogs: () => call<void>("open_logs"),
   checkForUpdates: () => call<UpdateInfo | null>("check_for_updates"),
   installUpdate: () => call<void>("install_update"),
