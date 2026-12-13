@@ -128,6 +128,10 @@ jobs:
           KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           ALLOW_NO_UPDATER: ${{ vars.ALLOW_NO_UPDATER }}
         run: |
+          if [ "$HAS_UPDATER_KEY" != "true" ] && [ -n "$(node -p "require('./desktop/src-tauri/tauri.conf.json').plugins.updater.pubkey.trim()")" ]; then
+            echo "::error::The app expects signed updates. Restore the release environment signing key."
+            exit 1
+          fi
           if [ "$HAS_UPDATER_KEY" != "true" ]; then
             # A final release (v1.2.3, no "-rc"/"-beta") without the key ships no latest.json, so
             # installed copies never see it while the notes promise an update. Stop instead,
@@ -404,11 +408,19 @@ jobs:
         run: |
           mkdir -p sigs
           if gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern '*.sig' --dir sigs; then
-            # --pubkey refuses signatures made by any key but the one compiled into the app.
-            node desktop/scripts/updater-manifest.mjs --dir sigs --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" \
+            # The signed version is numeric even when the release tag carries an RC suffix.
+            version=$(node desktop/scripts/check-versions.mjs)
+            gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir bundles \
+              --pattern 'Envtrove-windows-x64-setup.exe' --pattern 'Envtrove-windows-x64.msi' --pattern 'updater-macos-universal.app.tar.gz'
+
+            node desktop/scripts/updater-manifest.mjs --dir sigs --artifacts bundles --version "$version" --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" \
               --notes-file .github/release-notes.md --out latest.json --pubkey desktop/src-tauri/tauri.conf.json
             gh release upload "$GITHUB_REF_NAME" latest.json --repo "$GITHUB_REPOSITORY" --clobber
           else
+            if [ -n "$(node -p "require('./desktop/src-tauri/tauri.conf.json').plugins.updater.pubkey.trim()")" ]; then
+              echo "::error::Expected updater signatures are missing. Leaving release in draft."
+              exit 1
+            fi
             case "$GITHUB_REF_NAME" in
               *-*) echo "::warning::No updater signatures in this release, so no latest.json." ;;
               *) if [ "$ALLOW_NO_UPDATER" = "true" ]; then

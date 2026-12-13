@@ -16,6 +16,7 @@
 //          --tag v0.2.0 [--notes-file notes.md] [--out latest.json]
 //          [--pubkey desktop/src-tauri/tauri.conf.json]
 
+import { createHash, verify } from "node:crypto";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -81,6 +82,29 @@ export function checkSignatures(sigs, pubkey) {
   return want;
 }
 
+/** Check Tauri's prehashed minisign signature and authenticated version on the uploaded bytes.
+ * The trusted file name precedes the release workflow's rename and is deliberately ignored. */
+export function verifyArtifact(bytes, signature, publicKey, version) {
+  const decode = text => Buffer.from(text.trim(), "base64").toString("utf8").split(/\r?\n/);
+  const pub = Buffer.from(decode(publicKey)[1], "base64");
+  const [, line, comment, global] = decode(signature);
+  const raw = Buffer.from(line, "base64");
+  if (pub.length !== 42 || pub.toString("ascii", 0, 2) !== "Ed" || raw.length !== 74 ||
+      raw.toString("ascii", 0, 2) !== "ED" || !raw.subarray(2, 10).equals(pub.subarray(2, 10)) ||
+      !comment?.startsWith("trusted comment: ") || !global) throw new Error("Invalid minisign format or key");
+  const key = {
+    format: "der", type: "spki",
+    key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), pub.subarray(10)]),
+  };
+  const sig = raw.subarray(10);
+  const trusted = comment.slice("trusted comment: ".length);
+  if (!verify(null, createHash("blake2b512").update(bytes).digest(), key, sig) ||
+      !verify(null, Buffer.concat([sig, Buffer.from(trusted)]), key, Buffer.from(global, "base64")))
+    throw new Error("Invalid updater signature");
+  const versions = trusted.split("\t").filter(field => field.startsWith("version:"));
+  if (versions.length !== 1 || versions[0] !== "version:" + version) throw new Error("Signed version differs from manifest");
+}
+
 /** The release notes as latest.json carries them. HTML comments go: .github/release-notes.md
  *  holds instructions for the maintainer in one, which the release page hides but an app that
  *  shows `notes` would print as text. */
@@ -103,6 +127,15 @@ function main() {
   if (a.pubkey) {
     const conf = JSON.parse(readFileSync(a.pubkey, "utf8"));
     const id = checkSignatures(sigs, conf.plugins?.updater?.pubkey);
+    if (a.artifacts) {
+      for (const name of ["Envtrove-windows-x64-setup.exe", "Envtrove-windows-x64.msi", "updater-macos-universal.app.tar.gz"]) {
+        const signed = sigs.find(s => s.name === name);
+        if (!signed) throw new Error("Missing signature for " + name);
+        verifyArtifact(readFileSync(join(a.artifacts, name)), signed.signature, conf.plugins.updater.pubkey, a.version);
+        console.log("Verified " + name + " for version " + a.version);
+      }
+      if (sigs.length !== 3) throw new Error("Unexpected extra updater signatures");
+    }
     console.log(`signatures match the app's updater key ${id}`);
   }
   const manifest = buildManifest({

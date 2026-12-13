@@ -1,5 +1,6 @@
 ## New in this release
 
+- Envtrove now verifies signed update packages. This preview has no Windows publisher signature or Apple notarization.
 - Manage projects offline with a passphrase-protected local library at `~/envtrove/.envs` or in a folder you choose.
 - Scan custom paths, hide example and default files, and import selected names into your local library or a connected vault.
 - Share settings within a category and environment, override them per project, and search across profiles. Compare reused values without exposing them.
@@ -41,7 +42,7 @@ Code signing policy: https://github.com/energon-a-secas/envtrove/blob/main/CODE_
 
 **Keychain prompt.** Device keys live in the OS keychain (macOS Keychain, Windows Credential Manager) under the same entries the CLI uses, so a machine enrolled with the CLI is already enrolled in the app, and the other way round. On a Mac, the first time the app reads keys the CLI saved (or the CLI reads keys the app saved), macOS asks for permission: "Always Allow" stops it asking again. An unsigned build can ask again after an update.
 
-**Updates.** Install this release candidate manually. Prereleases are never offered by the in-app updater.
+**Updates.** Install this release candidate manually. The updater only offers newer stable versions. Earlier previews need a manual install to trust the new key.
 
 **Logs.** Operation names and timings, never values: `~/Library/Logs/io.github.energon-a-secas.envtrove/` on macOS, `%LOCALAPPDATA%\io.github.energon-a-secas.envtrove\logs\` on Windows. Crash notes go next to them. Please attach them to bug reports.
 

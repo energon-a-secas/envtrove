@@ -1,7 +1,8 @@
 // Run with: node --test desktop/scripts/updater-manifest.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildManifest, checkSignatures, classify, keyId, notesText } from "./updater-manifest.mjs";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { verifyArtifact, buildManifest, checkSignatures, classify, keyId, notesText } from "./updater-manifest.mjs";
 import { existsSync, readFileSync } from "node:fs";
 
 const base = { version: "v0.2.0", repo: "energon-a-secas/envtrove", tag: "v0.2.0", pubDate: "2026-12-01T00:00:00.000Z" };
@@ -123,3 +124,19 @@ test(
     assert.equal(conf.plugins.updater.requireSignedVersion, true);
   },
 );
+
+test("checks release bytes and authenticated app version, including on prerelease tags", () => {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const id = Buffer.from("12345678");
+  const key = wrap("test", Buffer.concat([Buffer.from("Ed"), id, publicKey.export({ type: "spki", format: "der" }).subarray(-32)]));
+  const bytes = Buffer.from("release fixture");
+  const sig = sign(null, createHash("blake2b512").update(bytes).digest(), privateKey);
+  const raw = Buffer.concat([Buffer.from("ED"), id, sig]).toString("base64");
+  const trusted = "timestamp:1234\tfile:before-rename.exe\tversion:0.2.0";
+  const global = sign(null, Buffer.concat([sig, Buffer.from(trusted)]), privateKey).toString("base64");
+  const encode = comment => Buffer.from(`untrusted comment: test\n${raw}\ntrusted comment: ${comment}\n${global}\n`).toString("base64");
+  verifyArtifact(bytes, encode(trusted), key, "0.2.0");
+  assert.throws(() => verifyArtifact(Buffer.from("changed"), encode(trusted), key, "0.2.0"), /Invalid updater/);
+  assert.throws(() => verifyArtifact(bytes, encode(trusted), key, "0.2.0-rc.4"), /Signed version/);
+  assert.throws(() => verifyArtifact(bytes, encode(trusted.replace("0.2.0", "0.3.0")), key, "0.3.0"), /Invalid updater/);
+});

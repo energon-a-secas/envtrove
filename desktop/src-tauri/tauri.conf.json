@@ -54,7 +54,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYxRjVDMEI4OUY2RkY5ODMKUldTRCtXK2Z1TUQxWVhkNk5EV3gwNUh5THNtZUpjZ1VlYVJTOE1hZS83T2RUKzRDcUd0ZHMvYWsK",
       "endpoints": [
         "https://github.com/energon-a-secas/envtrove/releases/latest/download/latest.json"
       ],
