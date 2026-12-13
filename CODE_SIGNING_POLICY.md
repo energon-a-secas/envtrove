@@ -1,14 +1,14 @@
 # Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+Envtrove signs update packages with its own Tauri key starting with v0.2.0-rc.4.
+The release workflow checks the signatures and signed version of the Windows EXE, Windows
+MSI and universal macOS update archive before publication. The macOS DMG has no updater
+signature. The Mac app is ad-hoc signed and awaits Developer ID signing and notarization.
 
-> **Status: not active yet.** Envtrove's Windows releases are to be signed through the SignPath
-> Foundation program, which has not accepted the project yet. Until this note is removed, Windows
-> releases are **not** code-signed, and Windows SmartScreen warns the first time you run them. A
-> release that is signed says so in its notes, and its installers show "SignPath Foundation" as
-> the publisher.
+Windows installers currently have no Authenticode publisher signature. The planned
+[SignPath Foundation](https://signpath.org) process below requires project approval.
 
-## What is signed
+## Planned Windows signing scope
 
 Only Windows programs built from this repository, by the release workflow
 [`.github/workflows/release.yml`](.github/workflows/release.yml), on GitHub-hosted runners, from
@@ -31,9 +31,7 @@ What may be signed, and with which product name and version, is fixed by the art
 configurations in [`.signpath/artifact-configurations/`](.signpath/artifact-configurations/).
 The `envtrove` command-line tool is JavaScript run by your own Node.js and is not signed.
 
-The macOS app, sidecar included, is signed separately with an Apple Developer ID and notarized
-by Apple ([docs/SIGNING.md](docs/SIGNING.md)). The in-app updater checks its own signature on
-every update, independent of code signing.
+See the [maintainer guide](docs/SIGNING.md) for signing requirements and verification steps.
 
 ## Team roles
 

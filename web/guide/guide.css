@@ -152,6 +152,6 @@ footer .brand {font-size:18px}
   .release {font-size:11px}
   .steps li p {padding-left:0}
   .packages>a {font-size:16px}
-  footer {gap:12px;font-size:12px}
+  footer {gap:12px;font-size:12px;flex-wrap:wrap;height:auto;padding-block:24px}
   footer .brand {font-size:15px}
 }

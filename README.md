@@ -1,7 +1,7 @@
 # envtrove
 
 [Desktop walkthrough](https://energon-a-secas.github.io/envtrove/#walkthrough) ·
-[Download for macOS or Windows](https://github.com/energon-a-secas/envtrove/releases/tag/v0.2.0-rc.3) ·
+[Download for macOS or Windows](https://github.com/energon-a-secas/envtrove/releases/tag/v0.2.0-rc.4) ·
 [Vault dashboard](https://energon-a-secas.github.io/envtrove/dashboard/)
 
 Find, organize and sync every `.env` file you own, across all your machines, without trusting a
@@ -143,13 +143,13 @@ window over the same engine as the CLI, with nothing else to install.
 
 | System | Download |
 |---|---|
-| Windows | [`Envtrove-windows-x64-setup.exe`](https://github.com/energon-a-secas/envtrove/releases/download/v0.2.0-rc.3/Envtrove-windows-x64-setup.exe) (installs for your user, no admin), or [`Envtrove-windows-x64.msi`](https://github.com/energon-a-secas/envtrove/releases/download/v0.2.0-rc.3/Envtrove-windows-x64.msi) for managed installs |
-| macOS | [`Envtrove-macos-universal.dmg`](https://github.com/energon-a-secas/envtrove/releases/download/v0.2.0-rc.3/Envtrove-macos-universal.dmg): open it and drag Envtrove to Applications |
+| Windows | [`Envtrove-windows-x64-setup.exe`](https://github.com/energon-a-secas/envtrove/releases/download/v0.2.0-rc.4/Envtrove-windows-x64-setup.exe) (installs for your user, no admin), or [`Envtrove-windows-x64.msi`](https://github.com/energon-a-secas/envtrove/releases/download/v0.2.0-rc.4/Envtrove-windows-x64.msi) for managed installs |
+| macOS | [`Envtrove-macos-universal.dmg`](https://github.com/energon-a-secas/envtrove/releases/download/v0.2.0-rc.4/Envtrove-macos-universal.dmg): open it and drag Envtrove to Applications |
 
-Until code signing is set up the installers are unsigned, so the first open warns: on Windows
-choose "More info", then "Run anyway"; on a Mac, right-click the app > Open (macOS 14 and
-earlier) or System Settings > Privacy & Security > Open Anyway (macOS 15 and later).
-[docs/SIGNING.md](docs/SIGNING.md) lists what turns each signature on.
+Install this preview manually. It embeds the key used to verify future stable updates.
+Windows installers lack a publisher signature and the Mac app is ad-hoc signed without
+notarization, so the OS may warn on first open. See the [code signing policy](CODE_SIGNING_POLICY.md)
+for package coverage and the [maintainer guide](docs/SIGNING.md) for setup.
 
 What it does:
 

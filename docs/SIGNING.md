@@ -1,10 +1,10 @@
 # Signing Envtrove's desktop releases
 
-Status: none of the signatures below is set up yet. The release workflow
-([`.github/workflows/release.yml`](../.github/workflows/release.yml)) turns each one on by itself
-once its secrets exist; until then it builds unsigned installers and says so in the run log. This
-page says what each signature is for and lists every secret and variable the owner has to add.
-Checked 2026-12-12 against SignPath Foundation's terms of that date.
+Updater signing is enabled starting with v0.2.0-rc.4. The
+[release workflow](../.github/workflows/release.yml) verifies the uploaded Windows EXE and
+MSI and the universal macOS update archive against the embedded key and signed app version
+before publishing. The DMG is distributed separately. Apple Developer ID, notarization and
+Windows Authenticode remain pending.
 
 ## What each signature does
 
@@ -74,14 +74,13 @@ keeps the old tag. A prerelease tag can just count up (`v0.2.0-rc.2`).
 
 | Name | Kind | Where | For |
 |---|---|---|---|
-| `TAURI_SIGNING_PRIVATE_KEY` | secret | repository | Updater signatures (section 1) |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | secret | repository | Updater signatures |
-| `ALLOW_NO_UPDATER` | variable | repository | Escape hatch: `true` lets a final release publish without an update feed |
-| `APPLE_CERTIFICATE` | secret | repository | Developer ID certificate, base64 `.p12` (section 2) |
-| `APPLE_CERTIFICATE_PASSWORD` | secret | repository | The `.p12` export password |
-| `APPLE_SIGNING_IDENTITY` | secret | repository | Optional: `Developer ID Application: <Name> (<TEAMID>)`; Tauri can infer it |
-| `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_PRIVATE_KEY` | secrets | repository | Notarization with an App Store Connect API key (recommended) |
-| `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` | secrets | repository | Notarization with an Apple ID instead |
+| `TAURI_SIGNING_PRIVATE_KEY` | secret | `release` environment | Updater signatures (section 1) |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | secret | `release` environment | Updater signatures |
+| `APPLE_CERTIFICATE` | secret | `release` environment | Developer ID certificate, base64 `.p12` (section 2) |
+| `APPLE_CERTIFICATE_PASSWORD` | secret | `release` environment | The `.p12` export password |
+| `APPLE_SIGNING_IDENTITY` | secret | `release` environment | Optional: `Developer ID Application: <Name> (<TEAMID>)`; Tauri can infer it |
+| `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_PRIVATE_KEY` | secrets | `release` environment | Notarization with an App Store Connect API key (recommended) |
+| `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` | secrets | `release` environment | Notarization with an Apple ID instead |
 | `SIGNPATH_API_TOKEN` | secret | `release` environment | SignPath CI user's token (section 3) |
 | `SIGNPATH_ORGANIZATION_ID` | variable | repository | SignPath organization |
 | `SIGNPATH_PROJECT_SLUG` | variable | repository | SignPath project, for example `envtrove` |
@@ -89,41 +88,26 @@ keeps the old tag. A prerelease tag can just count up (`v0.2.0-rc.2`).
 | `WINDOWS_SIGNING` | variable | repository | Optional: `auto` (default: SignPath when its four settings exist, otherwise unsigned), `signpath` (fail when a setting is missing), `none` |
 | `SIGNPATH_WAIT_SECONDS` | variable | repository | Optional: how long each approval may take, default `3600` |
 
-`gh secret set NAME --repo energon-a-secas/envtrove` without `--body` asks for the value (or
+`gh secret set NAME --env release --repo energon-a-secas/envtrove` without `--body` asks for the value (or
 reads it from a file redirected into it), so the value stays out of your shell history.
 
-### 1. Updater key (before the first release anyone installs)
+### 1. Updater key recovery
+
+Keep separate offline backups of the encrypted private key and its password. Preserve the
+public key in `desktop/src-tauri/tauri.conf.json`. A replacement key cannot authenticate an
+update to existing installations. Never generate a fresh key to retry a failed build.
+
+To restore the original secrets from a trusted backup, use the tag-restricted
+`release` environment. Enter the password at the prompt.
 
 ```bash
-cd desktop
-npm ci                                                # installs the Tauri CLI that npx runs next
-mkdir -p ~/.tauri
-npx tauri signer generate -w ~/.tauri/envtrove.key    # asks for a password; writes envtrove.key and envtrove.key.pub
-gh secret set TAURI_SIGNING_PRIVATE_KEY --repo energon-a-secas/envtrove < ~/.tauri/envtrove.key
-gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --repo energon-a-secas/envtrove   # type the password when asked
-cat ~/.tauri/envtrove.key.pub
+gh secret set TAURI_SIGNING_PRIVATE_KEY --env release --repo energon-a-secas/envtrove < ~/.tauri/envtrove-updater.key
+gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --env release --repo energon-a-secas/envtrove
 ```
 
-Paste the public key (the line `cat` prints) into `desktop/src-tauri/tauri.conf.json` as
-`plugins.updater.pubkey` and commit it before the next tag. Every build from then on trusts that
-key, and the `publish` job refuses `.sig` files made with any other. The build stops when the
-private key is set but the public key is still empty, because an app built with an empty public
-key can never verify an update.
-
-Back up the private key and its password offline. **Losing it means installed copies can never
-update again**: a new key needs a new public key inside the app, and only a manual reinstall
-delivers that. Anyone holding the key and the password can sign updates the app accepts, so keep
-it nowhere but the backup and the GitHub secret.
-
-`ALLOW_NO_UPDATER`: a final release (a tag without a hyphen) stops when
-`TAURI_SIGNING_PRIVATE_KEY` is missing, because it would publish no `latest.json` and installed
-copies would never hear of it. Set the variable to `true` only to release without an update feed
-on purpose, and delete it afterwards:
-
-```bash
-gh variable set ALLOW_NO_UPDATER --repo energon-a-secas/envtrove --body true
-gh variable delete ALLOW_NO_UPDATER --repo energon-a-secas/envtrove
-```
+With the public key embedded, missing signatures stop publication even on prerelease tags.
+The updater only offers newer stable versions. Install rc.4 or later
+manually if you are using rc.3 or earlier.
 
 ### 2. macOS: Developer ID and notarization
 
@@ -152,17 +136,17 @@ number). Only that account's **Account Holder** can create a Developer ID certif
 
 ```bash
 repo=energon-a-secas/envtrove
-gh secret set APPLE_CERTIFICATE --repo $repo < Envtrove.p12.base64
-gh secret set APPLE_CERTIFICATE_PASSWORD --repo $repo     # the .p12 export password
-gh secret set APPLE_SIGNING_IDENTITY --repo $repo         # optional: Developer ID Application: <Name> (<TEAMID>)
+gh secret set APPLE_CERTIFICATE --env release --repo $repo < Envtrove.p12.base64
+gh secret set APPLE_CERTIFICATE_PASSWORD --env release --repo $repo     # the .p12 export password
+gh secret set APPLE_SIGNING_IDENTITY --env release --repo $repo         # optional: Developer ID Application: <Name> (<TEAMID>)
 # notarization with the API key:
-gh secret set APPLE_API_ISSUER --repo $repo               # issuer id
-gh secret set APPLE_API_KEY --repo $repo                  # key id
-gh secret set APPLE_API_PRIVATE_KEY --repo $repo < AuthKey_<KeyID>.p8
+gh secret set APPLE_API_ISSUER --env release --repo $repo               # issuer id
+gh secret set APPLE_API_KEY --env release --repo $repo                  # key id
+gh secret set APPLE_API_PRIVATE_KEY --env release --repo $repo < AuthKey_<KeyID>.p8
 # or with an Apple ID instead:
-gh secret set APPLE_ID --repo $repo
-gh secret set APPLE_PASSWORD --repo $repo                 # the app-specific password
-gh secret set APPLE_TEAM_ID --repo $repo
+gh secret set APPLE_ID --env release --repo $repo
+gh secret set APPLE_PASSWORD --env release --repo $repo                 # the app-specific password
+gh secret set APPLE_TEAM_ID --env release --repo $repo
 ```
 
 Then delete the local `.p12` and `.base64` files, and keep the `.p8` offline (Apple will not give
@@ -298,6 +282,26 @@ release tags ruleset from section 3 forbids deleting it; the next test needs a n
 
 ### 5. Verify a signed build
 
+From a trusted checkout for the release, verify the three update packages with Node.js
+and GitHub CLI. This uses the public key compiled into that checkout and checks the
+signed version against the app version. No private key is needed.
+
+```bash
+tag=v0.2.0-rc.4
+repo=energon-a-secas/envtrove
+dir=$(mktemp -d)
+gh release download "$tag" --repo "$repo" --dir "$dir" --pattern '*.sig' \
+  --pattern '*.exe' --pattern '*.msi' --pattern '*.app.tar.gz' --pattern latest.json
+node desktop/scripts/updater-manifest.mjs --dir "$dir" --artifacts "$dir" \
+  --pubkey desktop/src-tauri/tauri.conf.json --version "$(node desktop/scripts/check-versions.mjs)" \
+  --tag "$tag" --repo "$repo" --out "$dir/verified.json"
+```
+
+Compare the version, platform URLs and signatures in `verified.json` with `latest.json`.
+The locally generated timestamp and notes can differ.
+
+#### Additional checks once publisher signing is active
+
 macOS: download the DMG from the release page with a browser, drag Envtrove to Applications and
 open it. There must be no "cannot be opened" or "unidentified developer" dialog. (A build made on
 your own Mac is not quarantined, so it never shows what users see.) Then:
@@ -331,9 +335,9 @@ special case" and [CODE_SIGNING_POLICY.md](../CODE_SIGNING_POLICY.md)).
 `latest.json` must list `windows-x86_64`, `darwin-aarch64` and `darwin-x86_64`. For a final
 release: `curl -sL https://github.com/energon-a-secas/envtrove/releases/latest/download/latest.json`.
 
-### 6. After the first signed release
+### 6. After the first publisher-signed release
 
-- [ ] Remove the "Status: not active yet" note from [CODE_SIGNING_POLICY.md](../CODE_SIGNING_POLICY.md).
+- [ ] Update the Windows publisher status from [CODE_SIGNING_POLICY.md](../CODE_SIGNING_POLICY.md).
 - [ ] In [`.github/release-notes.md`](../.github/release-notes.md), "Before you install": drop the
   unsigned wording for each platform that is now signed.
 - [ ] Update the status line at the top of this page.
