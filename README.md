@@ -113,7 +113,7 @@ What a repo needs is read in this order: `.env.schema` (Varlock decorators `@req
 
 ## Dashboard
 
-A static page (`web/`, published to GitHub Pages by `.github/workflows/pages.yml`) that shows every
+The [vault dashboard](https://energon-a-secas.github.io/envtrove/dashboard/) shows every
 machine's view, searches every `.env` the CLI has indexed, reveals, edits and restores values, and
 approves or revokes devices. It decrypts in the browser; the vault still sees only ciphertext.
 
@@ -132,8 +132,9 @@ without the sign-in, and a sign-in alone decrypts nothing:
 3. In the GitHub repository set the variables `ENVTROVE_VAULT_URL` and `ENVTROVE_CLERK_KEY`
    (publishable key), then run the `dashboard` workflow.
 
-Command-line devices never need Clerk. Build locally with `npm run build:web` (output in
-`web/dist/`).
+Command-line devices never need Clerk. Run `npm run build:web` and serve `web/dist/` for
+the public walkthrough and downloads. The dashboard is at `dashboard/` under that URL.
+The walkthrough uses sample data and works without a configured vault.
 
 ## Desktop app
 

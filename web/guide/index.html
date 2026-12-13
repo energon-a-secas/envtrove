@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Envtrove · Manage .env files across projects</title>
+  <meta name="description" content="Find environment files, organize shared settings in an encrypted local library and preview changes before syncing. Free and open source for macOS and Windows.">
+  <meta name="theme-color" content="#f6faf7">
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="guide.css">
+  <script defer src="guide.js"></script>
+</head>
+<body>
+  <a class="skip" href="#walkthrough">Skip to walkthrough</a>
+  <header>
+    <nav class="wrap" aria-label="Main">
+      <a class="brand" href="./"><img src="mark.svg" alt="" width="32" height="32">Envtrove</a>
+      <a class="optional" href="#walkthrough">Walkthrough</a>
+      <a class="optional" href="#example">Try an example</a>
+      <a class="optional" href="#faq">FAQ</a>
+      <a class="repo" href="https://github.com/energon-a-secas/envtrove">GitHub <span aria-hidden="true">↗</span></a>
+      <a class="outline" href="dashboard/">Vault dashboard <span aria-hidden="true">→</span></a>
+    </nav>
+  </header>
+  <main>
+    <section class="hero">
+      <div class="wires left" aria-hidden="true"><code>.env.local</code><code>.env.dev</code></div>
+      <div class="wires right" aria-hidden="true"><code>.env.prod</code><code>.env.test</code></div>
+      <div class="intro">
+        <a class="release" href="https://github.com/energon-a-secas/envtrove/releases/tag/v0.2.0-rc.3"><i></i> v0.2.0-rc.3 <span>Release candidate ↗</span></a>
+        <h1>Your <code>.env</code> files, in sync.</h1>
+        <p>Find credentials across projects, share defaults in an encrypted local library and review every change before you write it.</p>
+        <div class="cta">
+          <a class="primary" href="#download"><svg width="19" height="19" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download Envtrove</a>
+          <a class="outline" href="#walkthrough">Take the tour <span aria-hidden="true">↓</span></a>
+        </div>
+        <small>Free &amp; open source &nbsp;·&nbsp; macOS and Windows</small>
+      </div>
+    </section>
+
+    <section id="walkthrough" class="wrap" aria-label="Desktop walkthrough">
+      <div class="frame">
+        <div class="bar"><i></i><i></i><i></i><span>Envtrove</span><button id="expand" aria-label="Enlarge screenshot" title="Enlarge screenshot">⛶</button></div>
+        <button id="screen" aria-label="Enlarge the current desktop screenshot">
+          <img id="picture" src="screens/scan.png" width="1680" height="1343" alt="File discovery with three projects and two hidden template or default files">
+        </button>
+      </div>
+      <div class="steps">
+        <p class="eyebrow">Desktop walkthrough</p>
+        <h2>Sync your first project</h2>
+        <ol>
+          <li><button aria-expanded="true" aria-controls="scan"><b>01</b>Find your files</button>
+            <div id="scan"><p>In <strong>Files</strong>, browse to your projects folder and click <strong>Scan files</strong>. Templates and defaults start hidden. Choose <strong>Add locally</strong> beside a file you own.</p></div></li>
+          <li><button aria-expanded="false" aria-controls="create"><b>02</b>Create a local library</button>
+            <div id="create"><p>Keep <code>~/envtrove/.envs</code> or choose another folder. Set a unique passphrase of at least 12 characters. Back it up separately. Envtrove cannot recover it.</p></div></li>
+          <li><button aria-expanded="false" aria-controls="import"><b>03</b>Pick what to import</button>
+            <div id="import"><p>Check the category, environment and project. Select the names you need, then click <strong>Import selected</strong>. The source file stays in place.</p></div></li>
+          <li><button aria-expanded="false" aria-controls="organize"><b>04</b>Share defaults</button>
+            <div id="organize"><p>Use <strong>Set default</strong> for shared settings like <code>LOG_LEVEL</code>. Projects in the same category and environment inherit them. Override individual settings and check <strong>Value comparison</strong> for reuse.</p></div></li>
+          <li><button aria-expanded="false" aria-controls="sync"><b>05</b>Preview and sync</button>
+            <div id="sync"><p>Select <strong>Sync to folder</strong>. Choose a fresh Git-ignored filename like <code>.env.local</code>. Review the names, then confirm <strong>Write file</strong> to save plaintext for your project.</p></div></li>
+        </ol>
+        <div class="controls">
+          <button id="back" aria-label="Previous step">←</button><span id="progress" aria-live="polite">1 of 5</span><button id="next">Next step →</button>
+        </div>
+      </div>
+    </section>
+    <dialog aria-label="Desktop screenshot"><button id="close" aria-label="Close screenshot">×</button><img alt=""></dialog>
+    <section id="example" class="wrap">
+      <div>
+        <p class="eyebrow">Interactive example</p>
+        <h2>One default, two projects.</h2>
+        <p>Change <code>LOG_LEVEL</code> for <strong>personal / dev</strong>. The shop inherits it. The blog keeps its own setting until you turn off the override.</p>
+        <small>Sample settings only. Nothing is saved or sent.</small>
+      </div>
+      <div class="example-panel">
+        <label for="level">Category default <code>LOG_LEVEL</code></label>
+        <select id="level"><option>info</option><option>debug</option><option>warn</option></select>
+        <div class="project"><strong>shop</strong><code id="shop">info</code><span>Inherited</span></div>
+        <div class="project"><strong>blog</strong><code id="blog">error</code><label><input id="override" type="checkbox" checked> Override</label></div>
+        <p id="outcome" role="status">Only shop follows the default.</p>
+      </div>
+    </section>
+    <section id="download">
+      <div class="wrap downloads">
+        <div><p class="eyebrow">Download · v0.2.0-rc.3</p><h2>Start with one folder.</h2>
+        <p>The desktop app works offline with a local library. Add a self-hosted vault when you want to share credentials across machines.</p>
+        <a href="https://github.com/energon-a-secas/envtrove/releases/tag/v0.2.0-rc.3">Release notes and installation help ↗</a></div>
+        <div class="packages">
+          <a href="https://github.com/energon-a-secas/envtrove/releases/download/v0.2.0-rc.3/Envtrove-macos-universal.dmg"><span>Download for macOS<small>macOS 11+ · Apple Silicon &amp; Intel · DMG</small></span>↓</a>
+          <a href="https://github.com/energon-a-secas/envtrove/releases/download/v0.2.0-rc.3/Envtrove-windows-x64-setup.exe"><span>Download for Windows<small>Windows 10 or 11 · x64 · EXE</small></span>↓</a>
+          <small>Preview builds may trigger OS warnings. Updates are manual. <a href="https://github.com/energon-a-secas/envtrove/releases/download/v0.2.0-rc.3/Envtrove-windows-x64.msi">Windows MSI</a></small>
+        </div>
+      </div>
+    </section>
+    <section id="faq" class="wrap">
+      <h2>Good to know</h2>
+      <div>
+        <details><summary>Where are my credentials stored?</summary><p>The local library encrypts the YAML payload, including names and destinations. The desktop app remembers the library path and keeps a separate local scan index of names and paths. Your original files and synced dotenv files remain readable on disk. Keep them out of Git.</p></details>
+        <details><summary>Can I use Envtrove without an account?</summary><p>Yes. Files and Local library work offline. The optional <a href="dashboard/">vault dashboard</a> connects to a <a href="https://github.com/energon-a-secas/envtrove#readme">Convex deployment you control</a>. The browser dashboard cannot open your local library.</p></details>
+        <details><summary>Will sync overwrite my existing .env?</summary><p>Local library sync only creates a Git-ignored file or refreshes an unedited file it generated for that project. It stops if you edited the output. Choose a new filename and review changes before confirming. The separate vault Pull action writes an entire environment.</p></details>
+        <details><summary>How do I find reused credentials?</summary><p>Open <strong>Value comparison</strong> in the library to see which entries share a value. Common settings can repeat intentionally. For a check before importing, open <strong>Files → Scan options &amp; saved paths → Check issues</strong>.</p></details>
+        <details><summary>What happens if I lose my passphrase?</summary><p>The library has no recovery service. Save a separate copy of your passphrase in a password manager and back up the encrypted file. The optional online vault has its own recovery phrase.</p></details>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap"><a class="brand" href="./"><img src="mark.svg" alt="" width="24" height="24">Envtrove</a><a href="https://github.com/energon-a-secas/envtrove#readme">Docs</a><a href="https://github.com/energon-a-secas/envtrove/security/policy">Security</a><a href="https://github.com/energon-a-secas/envtrove/issues">Issues</a></footer>
+</body>
+</html>

@@ -1,4 +1,4 @@
-// Builds the static dashboard into web/dist for GitHub Pages (or any static host).
+// Builds the public walkthrough and the static dashboard into web/dist for GitHub Pages (or any static host).
 // Optional environment at build time:
 //   ENVTROVE_VAULT_URL   prefill the vault URL (https://<deployment>.convex.site)
 //   ENVTROVE_CLERK_KEY   prefill the Clerk publishable key; its Frontend API host is added to the CSP
@@ -7,11 +7,23 @@ import fs from "node:fs";
 
 const out = "web/dist";
 fs.rmSync(out, { recursive: true, force: true });
-fs.mkdirSync(out, { recursive: true });
+fs.mkdirSync(`${out}/screens`, { recursive: true });
+for (const file of ["index.html", "guide.js", "guide.css", "mark.svg"]) {
+  fs.copyFileSync(`web/guide/${file}`, `${out}/${file}`);
+}
+// Copy only the demo screenshots referenced by the tour. Missing steps fail the build.
+const tour = fs.readFileSync(`${out}/index.html`, "utf8");
+const steps = [...tour.matchAll(/aria-controls="([a-z]+)"/g)];
+if (!steps.length) throw new Error("No walkthrough steps found.");
+for (const [, id] of steps) {
+  if (!tour.includes(`id="${id}"`)) throw new Error(`Missing walkthrough panel for ${id}`);
+  fs.copyFileSync(`web/guide/screens/${id}.png`, `${out}/screens/${id}.png`);
+}
+fs.mkdirSync(`${out}/dashboard`, { recursive: true });
 
 await build({
   entryPoints: ["web/src/app.ts"],
-  outfile: `${out}/app.js`,
+  outfile: `${out}/dashboard/app.js`,
   bundle: true,
   format: "esm",
   platform: "browser",
@@ -54,7 +66,7 @@ const csp = [
 ].join("; ");
 const defaults = JSON.stringify({ ...(vault ? { url: vault } : {}), ...(clerkKey ? { clerkKey } : {}) }).replace(/"/g, "&quot;");
 const html = fs.readFileSync("web/index.html", "utf8").replace("__CSP__", csp).replace("__DEFAULTS__", defaults);
-fs.writeFileSync(`${out}/index.html`, html);
-fs.copyFileSync("web/style.css", `${out}/style.css`);
+fs.writeFileSync(`${out}/dashboard/index.html`, html);
+fs.copyFileSync("web/style.css", `${out}/dashboard/style.css`);
 fs.writeFileSync(`${out}/.nojekyll`, "");
-console.log(`built ${out}/ (${(fs.statSync(`${out}/app.js`).size / 1024).toFixed(0)} KB app.js)`);
+console.log(`built ${out}/ (${(fs.statSync(`${out}/dashboard/app.js`).size / 1024).toFixed(0)} KB app.js)`);
