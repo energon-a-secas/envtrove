@@ -155,6 +155,12 @@ sidecar with the hardened runtime, notarizes with `notarytool` and staples the t
 certificate but no notarization credentials the app is signed but not notarized, Gatekeeper
 still warns, and the run log says so.
 
+After configuring both signing and notarization, set the repository variable
+`APPLE_REQUIRED_TEAM_ID` to the expected Apple team ID. The Mac job will then block
+publication unless the app inside both the DMG and the update archive passes Gatekeeper
+and has a stapled ticket. It also checks the signing team, hardened runtime and both CPU
+architectures on the main executable and the bundled bridge.
+
 ### 3. Windows: SignPath Foundation
 
 #### Before applying

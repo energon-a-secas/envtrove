@@ -244,6 +244,15 @@ jobs:
           # jobs never race on it.
           uploadUpdaterJson: false
 
+      - name: Verify notarization and Developer ID on both macOS downloads
+        if: runner.os == 'macOS' && vars.APPLE_REQUIRED_TEAM_ID != ''
+        env:
+          EXPECTED_TEAM: ${{ vars.APPLE_REQUIRED_TEAM_ID }}
+        shell: bash
+        run: |
+          bundle=desktop/src-tauri/target/universal-apple-darwin/release/bundle
+          bash desktop/scripts/verify-macos.sh "$bundle"/dmg/*.dmg "$bundle"/macos/*.app.tar.gz "$EXPECTED_TEAM"
+
       # SignPath Foundation (docs/SIGNING.md). SignPath signs after the build, so the Windows
       # release goes through two signing requests, each approved by hand in SignPath:
       #   round 1  the app exe                   (.signpath/artifact-configurations/binaries.xml)
