@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { Api } from "../src/core/api";
 import { loadConfig, saveConfig } from "../src/core/config";
 import * as c from "../src/core/crypto";
@@ -10,7 +10,8 @@ import { approve, enrollRequest, recoverSelf, revoke, setup } from "../src/comma
 import { pull, push, repoCtx } from "../src/commands/secrets";
 import { computeStatus } from "../src/commands/discover";
 import { guard } from "../src/commands/guard";
-import { HEADER } from "../convex/lib/protocol";
+import { HEADER, deleteProjectString } from "../convex/lib/protocol";
+import { deleteProject } from "../src/commands/projects";
 import { BOOTSTRAP, URL_, backend, dumpDb, gitRepo, machine, tree } from "./helpers";
 
 const SECRET_A = "sk_live_51HxQ7aLongEnoughValue";
@@ -214,6 +215,92 @@ describe("vault end to end", () => {
     } finally {
       delete process.env.GIT_INDEX_FILE;
     }
+  });
+});
+
+describe("deleting a project", () => {
+  const tty = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+  afterEach(() => {
+    if (tty) Object.defineProperty(process.stdin, "isTTY", tty);
+    else delete (process.stdin as { isTTY?: boolean }).isTTY;
+  });
+
+  async function smokeProject() {
+    const m = await firstMachine();
+    const { project } = await m.s.ensureProject("test", "smoke");
+    await m.s.write(project, "dev", new Map([["A_KEY", "smoke-a-1"], ["B_KEY", "smoke-b-1"]]));
+    await m.s.write(project, "dev", new Map([["A_KEY", "smoke-a-2"], ["B_KEY", null]]));
+    await m.s.write(project, "prod", new Map([["C_KEY", "smoke-c-1"]]));
+    const { project: keep } = await m.s.ensureProject("ws", "keep");
+    await m.s.write(keep, "dev", new Map([["KEEP_KEY", "keep-value-1"]]));
+    return { ...m, project, keep };
+  }
+
+  const rowsFor = (t: Awaited<ReturnType<typeof firstMachine>>["t"], projectId: string) =>
+    t.run(async (ctx) => ({
+      projects: (await ctx.db.query("projects").collect()).filter((p) => p.projectId === projectId).length,
+      secrets: (await ctx.db.query("secrets").collect()).filter((r) => r.projectId === projectId).length,
+    }));
+
+  it("removes the project with every environment and version, and leaves the others alone", async () => {
+    const { t, fetch, s, project, keep } = await smokeProject();
+    expect(await rowsFor(t, project.projectId)).toEqual({ projects: 1, secrets: 5 });
+
+    const r = await deleteProject(s, "test/smoke", { yes: true });
+    expect(r).toEqual({ label: "test/smoke", deleted: true, removed: 5 });
+    expect(await rowsFor(t, project.projectId)).toEqual({ projects: 0, secrets: 0 });
+
+    const fresh = await Session.open({ fetch });
+    expect(await fresh.findProject("test", "smoke")).toBeUndefined();
+    expect(Object.fromEntries(await fresh.values((await fresh.findProject("ws", "keep"))!, "dev"))).toEqual({ KEEP_KEY: "keep-value-1" });
+    expect(await rowsFor(t, keep.projectId)).toEqual({ projects: 1, secrets: 1 });
+
+    // A machine still holding the old project cannot write into it.
+    await expect(s.write(project, "dev", new Map([["A_KEY", "late"]]), new Map())).rejects.toThrow(/unknown project/);
+    const audit = await fresh.api.get<{ action: string; target: string }[]>("/v1/audit");
+    expect(audit.find((a) => a.action === "project.delete")?.target).toBe("test/smoke");
+
+    // The name is free again, as a new project with a new key and nothing in it.
+    const { project: again, created } = await fresh.ensureProject("test", "smoke");
+    expect(created).toBe(true);
+    expect(again.projectId).not.toBe(project.projectId);
+    expect(await fresh.envs(again)).toEqual([]);
+  });
+
+  it("asks for the name typed back, and refuses to run unattended without --yes", async () => {
+    const { t, s, project } = await smokeProject();
+    Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
+    await expect(deleteProject(s, "test/smoke")).rejects.toThrow(/--yes/);
+    expect(await deleteProject(s, "test/smoke", { prompt: async () => "smoke" })).toMatchObject({ deleted: false });
+    expect(await deleteProject(s, "test/smoke", { prompt: async () => "y" })).toMatchObject({ deleted: false });
+    expect(await rowsFor(t, project.projectId)).toEqual({ projects: 1, secrets: 5 });
+    const asked: string[] = [];
+    const r = await deleteProject(s, "test/smoke", { prompt: async (q) => (asked.push(q), " test/smoke\n") });
+    expect(asked).toEqual(["Type test/smoke to confirm: "]);
+    expect(r).toMatchObject({ deleted: true, removed: 5 });
+    await expect(deleteProject(s, "test/smoke", { yes: true })).rejects.toThrow(/no vault project test\/smoke/);
+    await expect(deleteProject(s, "smoke", { yes: true })).rejects.toThrow(/workspace\/name/);
+  });
+
+  it("needs the account key's signature over that project", async () => {
+    const { t, s, project, keep } = await smokeProject();
+    const del = (projectId: string, authSig: string) => s.api.post("/v1/projects/delete", { projectId, authSig });
+    // A device signature alone, and an account signature for another project, are both refused.
+    await expect(del(project.projectId, c.sign(s.keys.signSec, deleteProjectString(project.projectId)))).rejects.toMatchObject({ status: 403 });
+    const auth = c.accountAuthKeys(s.accountKey).sec;
+    await expect(del(project.projectId, c.sign(auth, deleteProjectString(keep.projectId)))).rejects.toMatchObject({ status: 403 });
+    expect(await rowsFor(t, project.projectId)).toEqual({ projects: 1, secrets: 5 });
+    const missing = c.randomId();
+    await expect(del(missing, c.sign(auth, deleteProjectString(missing)))).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("deletes a project too large for one transaction", async () => {
+    const { t, s } = await firstMachine();
+    const { project } = await s.ensureProject("test", "big");
+    const many = new Map(Array.from({ length: 1201 }, (_, i) => [`K${i}`, `v${i}`] as [string, string]));
+    await s.write(project, "dev", many);
+    expect(await deleteProject(s, "test/big", { yes: true })).toMatchObject({ deleted: true, removed: 1201 });
+    expect(await rowsFor(t, project.projectId)).toEqual({ projects: 0, secrets: 0 });
   });
 });
 

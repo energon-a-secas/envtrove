@@ -7,6 +7,7 @@ import { register as discover } from "./commands/discover.js";
 import { register as guard } from "./commands/guard.js";
 import { register as files } from "./commands/files.js";
 import { register as sync } from "./commands/sync.js";
+import { register as projects } from "./commands/projects.js";
 
 const program = new Command()
   .name("envtrove")
@@ -20,6 +21,7 @@ discover(program);
 guard(program);
 files(program);
 sync(program);
+projects(program);
 
 program.parseAsync(process.argv).catch((e: unknown) => {
   const msg = e instanceof ApiError ? `vault: ${e.message}` : e instanceof Error ? e.message : String(e);

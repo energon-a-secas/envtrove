@@ -29,5 +29,10 @@ export function revokeString(deviceId: string): string {
   return [PROTOCOL, "revoke", deviceId].join("\n");
 }
 
+/** What the account auth key signs to delete a project and every version of every value in it. */
+export function deleteProjectString(projectId: string): string {
+  return [PROTOCOL, "project.delete", projectId].join("\n");
+}
+
 export const NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
 export const SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
