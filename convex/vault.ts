@@ -8,6 +8,8 @@ import type { MutationCtx } from "./_generated/server";
 const NONCE_TTL_MS = 10 * 60 * 1000;
 const PENDING_TTL_MS = 60 * 60 * 1000;
 const MAX_RECENT_PENDING = 5;
+// Stored versions removed per transaction when a project is deleted; well inside Convex's limits.
+const PURGE_BATCH = 1000;
 
 async function audit(ctx: MutationCtx, deviceId: Id<"devices"> | undefined, action: string, target: string) {
   await ctx.db.insert("audit", { deviceId, action, target, at: Date.now() });
@@ -149,6 +151,37 @@ export const createProject = internalMutation({
       createdAt: Date.now(),
     });
     await audit(ctx, a.by, "project.create", `${a.workspace}/${a.name}`);
+  },
+});
+
+export const getProject = internalQuery({
+  args: { projectId: v.string() },
+  handler: async (ctx, { projectId }) => {
+    const p = await ctx.db.query("projects").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).first();
+    return p && { projectId: p.projectId, workspace: p.workspace, name: p.name };
+  },
+});
+
+/**
+ * Deletes one batch of a project's stored versions, and the project itself once none are left.
+ * Called in a loop by the HTTP route, so a project too large for one transaction still goes, and
+ * an interrupted delete leaves the project listed and finishes when run again. Writes landing
+ * between batches are swept up by the last one, which removes the project in the same transaction.
+ */
+export const deleteProject = internalMutation({
+  args: { by: v.id("devices"), projectId: v.string() },
+  handler: async (ctx, { by, projectId }) => {
+    const project = await ctx.db.query("projects").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).first();
+    if (!project) throw new Error("no such project");
+    const rows = await ctx.db
+      .query("secrets")
+      .withIndex("by_project_env", (q) => q.eq("projectId", projectId))
+      .take(PURGE_BATCH);
+    for (const r of rows) await ctx.db.delete(r._id);
+    if (rows.length === PURGE_BATCH) return { removed: rows.length, done: false };
+    await ctx.db.delete(project._id);
+    await audit(ctx, by, "project.delete", `${project.workspace}/${project.name}`);
+    return { removed: rows.length, done: true };
   },
 });
 

@@ -37,6 +37,17 @@ export async function confirm(question: string, yes = false): Promise<boolean> {
   return /^y(es)?$/i.test((await ask(`${question} [y/N] `)).trim());
 }
 
+/**
+ * For what cannot be undone: the person types `expected` back. `prompt` stands in for the terminal
+ * in tests; without it, a run that is not interactive must pass --yes.
+ */
+export async function confirmTyped(expected: string, opts: { yes?: boolean; prompt?: (q: string) => Promise<string> } = {}): Promise<boolean> {
+  if (opts.yes) return true;
+  if (!opts.prompt && !process.stdin.isTTY) throw new Error("Pass --yes to confirm when not running interactively.");
+  const answer = await (opts.prompt ?? ask)(`Type ${expected} to confirm: `);
+  return answer.trim() === expected;
+}
+
 export function table(rows: string[][]): string {
   if (rows.length === 0) return "";
   const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => (r[i] ?? "").length)));

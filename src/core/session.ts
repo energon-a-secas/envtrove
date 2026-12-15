@@ -1,6 +1,7 @@
 // An unlocked vault on this machine: device keys from the keychain, account key unwrapped from
 // the server's sealed copy. Nothing here writes plaintext to disk.
 import { Api, q, type Fetch } from "./api.js";
+import { deleteProjectString } from "../../convex/lib/protocol.js";
 import { loadConfig, type Config } from "./config.js";
 import * as c from "./crypto.js";
 import { keyAccount, keyStore } from "./keystore.js";
@@ -66,6 +67,15 @@ export class Session {
     const project = { projectId, workspace, name, wrappedKey };
     this.projectsCache?.push(project);
     return { project, created: true };
+  }
+
+  /** Deletes the project and every version of every value in it, for good. Returns the versions removed. */
+  async deleteProject(p: Project): Promise<number> {
+    const authSig = c.sign(c.accountAuthKeys(this.accountKey).sec, deleteProjectString(p.projectId));
+    const { removed } = await this.api.post<{ removed: number }>("/v1/projects/delete", { projectId: p.projectId, authSig });
+    this.projectKeys.delete(p.projectId);
+    if (this.projectsCache) this.projectsCache = this.projectsCache.filter((x) => x.projectId !== p.projectId);
+    return removed;
   }
 
   projectKey(p: Project): Uint8Array {
