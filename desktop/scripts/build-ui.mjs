@@ -15,6 +15,10 @@ const copy = () => {
   fs.copyFileSync(path.join(root, "index.html"), path.join(out, "index.html"));
   fs.copyFileSync(path.join(root, "..", "web", "style.css"), path.join(out, "style.css"));
   fs.copyFileSync(path.join(root, "src", "app.css"), path.join(out, "app.css"));
+  fs.copyFileSync(path.join(root, "src", "theme.css"), path.join(out, "theme.css"));
+  fs.copyFileSync(path.join(root, "src", "stars.svg"), path.join(out, "stars.svg"));
+  fs.copyFileSync(path.join(root, "src", "envtrove.svg"), path.join(out, "envtrove.svg"));
+  fs.cpSync(path.join(root, "src", "fonts"), path.join(out, "fonts"), { recursive: true });
 };
 
 const options = {

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- neorgon.org icon family: envtrove, a locked cell holding the secrets -->
+  <path d="M32 2 58 17v30L32 62 6 47V17Z" fill="#0a1a15"/>
+  <path fill="#8fd3b4" d="M32.00 16.00 L46.72 24.50 L46.72 41.50 L32.00 50.00 L17.28 41.50 L17.28 24.50Z"/>
+  <path fill="#c6ecda" d="M17.28 24.5 32 16 46.72 24.5Z"/>
+  <circle cx="32" cy="31.5" r="3.6" fill="#0a1a15"/>
+  <path fill="#0a1a15" d="M29.8 33.5h4.4l1.4 8.5h-7.2Z"/>
+</svg>

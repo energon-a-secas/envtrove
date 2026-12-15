@@ -1,0 +1,167 @@
+/* Envtrove in the Neorgon identity (the neorgon.org look, set for a working tool): the void with
+   a few stars, the rail as a quiet planet whose limb is lit magenta to violet at its foot,
+   hairlines instead of boxes, Jost for headings over Avenir Next, and one accent doing real work
+   (selection, focus, the primary action). Loaded after style.css and app.css, so it only
+   restyles: no layout or behaviour lives here. Dark only, like neorgon.org. */
+
+@font-face { font-family: "Jost"; font-style: normal; font-weight: 300 500; font-display: swap; src: url("fonts/jost-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Jost"; font-style: normal; font-weight: 300 500; font-display: swap; src: url("fonts/jost-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+
+:root, :root:root {
+  color-scheme: dark;
+  --bg: #07060f;
+  --planet: #0c0a1c;
+  --panel: rgba(255, 255, 255, 0.028);
+  --panel-solid: #100d20;
+  --line: rgba(232, 222, 255, 0.09);
+  --line-2: rgba(232, 222, 255, 0.16);
+  --text: #f3f0fa;
+  --muted: #9a94b2;
+  --accent: #f2a6f3;          /* magenta lifted for text and marks on the void */
+  --magenta: #e326e4;
+  --violet: #7b3cf0;
+  --brand: linear-gradient(135deg, #e326e4 0%, #a32ee8 55%, #7b3cf0 100%);
+  --brand-deep: linear-gradient(135deg, #b81ebb 0%, #8a26cf 55%, #6a30d8 100%);
+  --tint: rgba(227, 38, 228, 0.11);
+  --hero: rgba(123, 60, 240, 0.12);
+  --ok: #8fe0b0;
+  --danger: #ff9aa8;
+  --warn: #f2cf7a;
+  --shadow: none;
+  --radius: 16px;
+  --rail: 220px;
+  --display: "Jost", "Avenir Next", "Avenir", sans-serif;
+  --sans: "Avenir Next", "Avenir", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  font: 400 14px/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+html { background: var(--bg); }
+body {
+  background:
+    radial-gradient(70% 45% at 85% -10%, rgba(123, 60, 240, 0.12), transparent 70%),
+    url("stars.svg") center top / 1400px auto repeat fixed,
+    var(--bg);
+  background-blend-mode: normal;
+}
+::selection { background: rgba(227, 38, 228, 0.35); color: #fff; }
+a { color: var(--accent); text-underline-offset: 0.2em; }
+code, pre, textarea, .code, .masked { font-family: var(--mono); }
+
+/* Type: Jost headings at a regular weight, as on neorgon.org. */
+h1, h2, h3 { font-family: var(--display); font-weight: 400; letter-spacing: -0.01em; line-height: 1.15; }
+h1 { font-size: 32px; font-weight: 340; letter-spacing: -0.02em; }
+h2 { font-size: 21px; }
+h3 { font-size: 16px; }
+.heading { margin-bottom: 28px; }
+
+/* The rail: a strip of planet, its limb lit at the foot. */
+.rail {
+  background: linear-gradient(180deg, #0b0918 0%, #0d0a1f 100%);
+  color: var(--text); border-right: 1px solid var(--line); padding: 30px 16px 24px; overflow: hidden; isolation: isolate;
+}
+.rail::after {
+  content: ""; position: absolute; z-index: -1; left: 50%; bottom: -520px; width: 900px; height: 600px; transform: translateX(-50%);
+  border-radius: 50%; background: radial-gradient(circle at 50% 0%, #160e33 0%, #0b0918 18%);
+  box-shadow: 0 0 0 1px rgba(246, 196, 255, 0.4), 0 -2px 14px rgba(242, 166, 243, 0.35), 0 -30px 80px rgba(227, 38, 228, 0.22), 0 -70px 160px rgba(123, 60, 240, 0.25);
+  pointer-events: none;
+}
+#brand { font: 500 13px/1 var(--sans); letter-spacing: 0.32em; text-transform: uppercase; gap: 12px; margin-bottom: 48px; padding: 0 10px; }
+/* The mark is envtrove's cell from the neorgon.org icon family, drawn as-is in its own mint. */
+#brand { display: flex; align-items: center; }
+#brand svg { display: none; }
+#brand::before { content: ""; flex: none; width: 26px; height: 26px; background: url("envtrove.svg") center / contain no-repeat; }
+.eyebrow { color: var(--muted); font-weight: 500; font-size: 10.5px; letter-spacing: 0.22em; margin: 0 12px 12px; }
+.tabs button { color: #c4bfd6; font-weight: 400; font-size: 14px; border-radius: 999px; padding: 10px 14px; transition: background 0.25s var(--ease), color 0.2s; }
+.tabs button svg { opacity: 0.8; }
+.tabs button:hover { background: rgba(255, 255, 255, 0.04); color: var(--text); filter: none; }
+.tabs button[aria-current="page"] { background: var(--tint); color: var(--text); box-shadow: inset 0 0 0 1px rgba(242, 166, 243, 0.3); }
+.tabs button[aria-current="page"] svg { color: var(--accent); opacity: 1; }
+.tabs + .eyebrow { border-top-color: var(--line); }
+.status { color: var(--text); }
+.status small { color: var(--muted); }
+.dot { background: var(--muted); }
+.dot.active { background: var(--ok); box-shadow: 0 0 0 3px rgba(143, 224, 176, 0.15); }
+.dot.revoked, .dot.unknown, .dot.no-keys, .dot.error { background: var(--danger); }
+.banner { background: var(--panel-solid); border-bottom: 1px solid rgba(242, 166, 243, 0.35); }
+
+/* Panels: faint lifted glass with a hairline, the neorgon.org shelf card. */
+.panel, .card, .detail, .side {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.012));
+  border: 1px solid var(--line-2); border-radius: var(--radius);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+dialog { background: #110e22; border: 1px solid var(--line-2); border-radius: 20px; box-shadow: 0 40px 100px -30px rgba(0, 0, 0, 0.9); }
+dialog::backdrop { background: rgba(4, 3, 10, 0.7); backdrop-filter: blur(4px); }
+
+/* Controls: pills. One gradient for the primary action; everything else is a hairline. */
+button { font: 500 13px/1 var(--sans); letter-spacing: 0.01em; border-radius: 999px; padding: 10px 18px; color: #fff; background: var(--brand-deep); border: 1px solid transparent; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18); transition: background 0.25s var(--ease), border-color 0.25s var(--ease), color 0.2s; }
+button:hover { filter: none; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 8px 22px -14px rgba(0, 0, 0, 0.9); }
+button.small, .device button, .path button, .side button:not(:first-child), .envs button, .actions button.small {
+  background: transparent; color: var(--text); border: 1px solid var(--line-2); box-shadow: none;
+}
+button.small:hover, .device button:hover, .path button:hover, .envs button:hover { background: rgba(255, 255, 255, 0.05); border-color: rgba(242, 166, 243, 0.4); }
+button.link { background: none; border: 0; box-shadow: none; color: var(--accent); padding: 4px 0; }
+button.link:hover { background: none; color: var(--text); }
+button.danger, .actions button.danger { color: var(--danger); background: transparent; border-color: rgba(255, 154, 168, 0.35); box-shadow: none; }
+button.danger:hover { background: rgba(255, 154, 168, 0.08); border-color: var(--danger); }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.envs button[aria-selected="true"], .projects li button[aria-current] { color: var(--text); background: var(--tint); border-color: rgba(242, 166, 243, 0.45); }
+.projects li button { background: transparent; border: 0; box-shadow: none; border-radius: 10px; font-weight: 400; color: #c4bfd6; }
+.projects li button:hover { background: rgba(255, 255, 255, 0.04); color: var(--text); }
+.side button:first-child { width: 100%; }
+.switch button { background: transparent; box-shadow: none; border-radius: 0; color: var(--muted); font-weight: 400; }
+.switch button[aria-pressed="true"] { color: var(--text); border-bottom-color: var(--accent); }
+
+input, select, textarea { background: rgba(4, 3, 10, 0.55); color: var(--text); border: 1px solid var(--line-2); border-radius: 10px; accent-color: var(--magenta); }
+input::placeholder, textarea::placeholder { color: #7d7896; }
+input:focus, select:focus, textarea:focus { border-color: rgba(242, 166, 243, 0.55); outline: none; box-shadow: 0 0 0 3px rgba(227, 38, 228, 0.14); }
+.path { border-color: var(--line-2); border-radius: 12px; background: rgba(4, 3, 10, 0.55); }
+.path input { background: transparent; box-shadow: none; }
+
+/* Tables: hairlines on the void, quiet headers. Names stay in mono: they are data. */
+th { background: transparent; color: var(--muted); font-weight: 500; font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase; border-bottom: 1px solid var(--line-2); }
+td { border-bottom: 1px solid var(--line); }
+tbody tr { transition: background 0.2s; }
+tbody tr:hover { background: rgba(255, 255, 255, 0.025); }
+td:first-child code, td:first-child { color: var(--text); }
+.masked { color: #6f6a88; letter-spacing: 0.14em; }
+
+.count, .tag { background: var(--tint); color: var(--accent); border: 0; font-weight: 500; border-radius: 999px; padding: 3px 9px; }
+.sev-error .tag { background: rgba(255, 154, 168, 0.1); color: var(--danger); }
+.sev-warn .tag { background: rgba(242, 207, 122, 0.1); color: var(--warn); }
+.ok { color: var(--ok); }
+.error { color: var(--danger); }
+.meta, .hint, .empty, .loading, .device, .muted, small { color: var(--muted); }
+.privacy { color: var(--accent); font-weight: 500; }
+
+/* The scan hero: the lit limb of a planet instead of a green wash. */
+.hero {
+  position: relative; overflow: hidden; isolation: isolate; padding: 36px 30px 40px;
+  background: radial-gradient(120% 140% at 100% 0%, rgba(123, 60, 240, 0.16), transparent 60%);
+  border-bottom: 1px solid var(--line);
+}
+.hero::after {
+  content: ""; position: absolute; z-index: -1; right: -160px; top: 30px; width: 520px; height: 520px; border-radius: 50%;
+  background: radial-gradient(circle at 30% 30%, #170f35 0%, #0c0a1c 45%);
+  box-shadow: -1px -1px 0 0 rgba(246, 196, 255, 0.45), -6px -6px 24px rgba(227, 38, 228, 0.25), -30px -30px 90px rgba(123, 60, 240, 0.25);
+}
+.hero h2 { font-size: 26px; font-weight: 340; }
+.blank svg { color: var(--accent); background: var(--tint); border-radius: 16px; }
+.checklist { border-color: var(--line-2); }
+.toast { background: #110e22; border-color: var(--line-2); border-radius: 999px; color: var(--text); }
+.toast.error { border-color: var(--danger); }
+.code { font-weight: 500; color: var(--accent); }
+.side { border-right: 1px solid var(--line-2); }
+html { scrollbar-color: #2a2347 var(--bg); }
+.tabs button, .tabs button:hover { background: transparent; box-shadow: none; border: 0; }
+.tabs button:hover { background: rgba(255, 255, 255, 0.04); }
+.tabs button[aria-current="page"] { background: var(--tint); box-shadow: inset 0 0 0 1px rgba(242, 166, 243, 0.3); }
+body { background-size: auto, 2200px auto, auto; }
+/* Panels are opaque enough that no star shows through a row of data. */
+.panel, .card, .detail, .side { background: linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.01)), #0d0b1c; }
+/* Stars stay in the rail and the scan hero; the working area is the clean void. */
+body { background: radial-gradient(70% 45% at 85% -10%, rgba(123, 60, 240, 0.1), transparent 70%), var(--bg); }
+.rail { background: url("stars.svg") center top / 900px auto repeat, linear-gradient(180deg, #0b0918 0%, #0d0a1f 100%); }
+.hero { background: url("stars.svg") left top / 900px auto repeat, radial-gradient(120% 140% at 100% 0%, rgba(123, 60, 240, 0.16), transparent 60%); }
