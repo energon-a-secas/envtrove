@@ -56,10 +56,17 @@ You deploy your own vault to a free Convex project. Nobody else, including the e
 hosts or can read it.
 
 ```bash
-npx convex dev --once            # log in, create a project
+npx convex dev --once            # log in, create a project (its first push stops at CLERK_JWT_ISSUER_DOMAIN)
+npx convex env set CLERK_JWT_ISSUER_DOMAIN ""          # Clerk off; see Dashboard to turn it on
+npx convex env set --prod CLERK_JWT_ISSUER_DOMAIN ""
+npx convex dev --once            # now the push succeeds and writes the typed convex/_generated
 npx convex deploy                # the production deployment the CLI talks to
 npx convex env set --prod ENVTROVE_BOOTSTRAP_TOKEN "$(openssl rand -hex 24)"
 ```
+
+Convex refuses to deploy an auth config that reads an unset variable, even one that is only
+checked, so `CLERK_JWT_ISSUER_DOMAIN` must exist on every deployment. An empty value leaves Clerk
+off.
 
 The vault URL is the deployment's **HTTP actions** URL, `https://<deployment>.convex.site`.
 
