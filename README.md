@@ -61,7 +61,7 @@ npx convex env set CLERK_JWT_ISSUER_DOMAIN ""          # Clerk off; see Dashboar
 npx convex env set --prod CLERK_JWT_ISSUER_DOMAIN ""
 npx convex dev --once            # now the push succeeds and writes the typed convex/_generated
 npx convex deploy                # the production deployment the CLI talks to
-npx convex env set --prod ENVTROVE_BOOTSTRAP_TOKEN "$(openssl rand -hex 24)"
+openssl rand -hex 24 | npx convex env set --prod ENVTROVE_BOOTSTRAP_TOKEN   # from stdin, off argv
 ```
 
 Convex refuses to deploy an auth config that reads an unset variable, even one that is only
@@ -73,7 +73,9 @@ The vault URL is the deployment's **HTTP actions** URL, `https://<deployment>.co
 **First machine** (creates the vault and prints a 24 word recovery phrase once; write it down):
 
 ```bash
-envtrove setup --url https://<deployment>.convex.site --bootstrap-token <token> --name mac
+export ENVTROVE_BOOTSTRAP_TOKEN="$(npx convex env get --prod ENVTROVE_BOOTSTRAP_TOKEN)"   # or --bootstrap-token
+envtrove setup --url https://<deployment>.convex.site --name mac
+npx convex env remove --prod ENVTROVE_BOOTSTRAP_TOKEN   # once setup succeeds; the server never clears it
 envtrove roots add funable ~/Dev/Projects/funable     # one root per GitHub account or group
 envtrove roots add personal ~/Dev/Projects/personal
 envtrove import --dry-run && envtrove import
