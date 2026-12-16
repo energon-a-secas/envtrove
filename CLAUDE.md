@@ -15,8 +15,10 @@ setup and the security model are in `README.md`; read its "Security model" befor
   wire format.** Changing them breaks every enrolled machine and every stored ciphertext.
 - **All public functions are HTTP actions in `convex/http.ts`;** everything in `convex/vault.ts`
   is internal. A public `query` or `mutation` would bypass the device signature.
-- **`convex/_generated/` was written by `convex codegen` without a deployment,** so its types are
-  `any`. The first `npx convex dev` replaces it with typed files; commit those.
+- **`convex/_generated/` is the typed output of `npx convex dev`;** commit it when the functions
+  change. `npx convex dev` also appends a Convex block to this file and writes `AGENTS.md`; drop both.
+- **`CLERK_JWT_ISSUER_DOMAIN` must exist on every deployment** (empty keeps Clerk off): Convex
+  refuses to deploy an auth config that reads an unset variable.
 - **No em dashes** in docs, code comments or commit messages.
 - **The desktop app runs the engine as a sidecar** (`src/app/` compiled by
   `desktop/scripts/build-sidecar.mjs`). Its results never carry a value except `reveal`, which
