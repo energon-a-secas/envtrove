@@ -13,7 +13,7 @@ for (const file of ["index.html", "guide.js", "guide.css", "mark.svg"]) {
 }
 // Copy only the demo screenshots referenced by the tour. Missing steps fail the build.
 const tour = fs.readFileSync(`${out}/index.html`, "utf8");
-const steps = [...tour.matchAll(/aria-controls="([a-z]+)"/g)];
+const steps = [...tour.matchAll(/<button aria-expanded="(?:true|false)" aria-controls="([a-z]+)"/g)];
 if (!steps.length) throw new Error("No walkthrough steps found.");
 for (const [, id] of steps) {
   if (!tour.includes(`id="${id}"`)) throw new Error(`Missing walkthrough panel for ${id}`);

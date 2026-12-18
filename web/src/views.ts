@@ -54,43 +54,99 @@ export async function searchView(s: Session): Promise<HTMLElement> {
 
 export async function projectsView(s: Session): Promise<HTMLElement> {
   const projects = (await s.projects(true)).filter((p) => !(p.workspace === "envtrove" && p.name === "integrations"));
-  const detail = h("div", { class: "detail" });
-  const list = h(
-    "ul",
-    { class: "projects" },
-    ...projects
-      .sort((a, b) => `${a.workspace}/${a.name}`.localeCompare(`${b.workspace}/${b.name}`))
-      .map((p) => h("li", {}, h("button", { type: "button", class: "link", onClick: () => openProject(s, p, detail) }, `${p.workspace}/${p.name}`))),
-  );
-  return h("div", { class: "split" }, projects.length ? list : h("p", { class: "empty" }, "No projects yet. `envtrove import` creates them."), detail);
+  if (!projects.length) return h("p", { class: "empty" }, "No projects yet. Import a file from the desktop app to get started.");
+  const detail = h("div", { class: "detail" }, h("p", { class: "empty" }, "Choose a project to view its environments."));
+  const query = h("input", { type: "search", placeholder: "Find a project", "aria-label": "Find a project" });
+  const list = h("ul", { class: "projects" });
+  const items = projects.sort((a, b) => (a.workspace + "/" + a.name).localeCompare(b.workspace + "/" + b.name)).map(p => {
+    const label = p.workspace + "/" + p.name;
+    const button = h("button", { type: "button", class: "link", onClick: () => {
+      for (const item of items) item.button.removeAttribute("aria-current");
+      button.setAttribute("aria-current", "true");
+      void openProject(s, p, detail);
+      if (matchMedia("(max-width:760px)").matches) detail.scrollIntoView({ block: "start" });
+    } }, label);
+    return { label, button, row: h("li", {}, button) };
+  });
+  query.oninput = () => {
+    const matches = items.filter(item => item.label.toLowerCase().includes(query.value.trim().toLowerCase()));
+    list.replaceChildren(...matches.map(item => item.row));
+    if (!matches.length) list.append(h("li", { class: "empty" }, "No matching projects."));
+  };
+  list.append(...items.map(item => item.row));
+  return h("div", { class: "split" }, h("div", { class: "project-picker" }, query, list), detail);
 }
 
 async function openProject(s: Session, p: Project, into: HTMLElement, env?: string) {
-  const envs = await s.envs(p);
-  const current = env ?? envs[0] ?? "dev";
-  const slots = await s.read(p, current);
+  const loading = h("p", { class: "loading" }, "Opening " + p.name + "…");
+  into.replaceChildren(loading);
+  try {
+    const envs = await s.envs(p);
+    if (!loading.isConnected) return;
+    const current = env ?? envs[0] ?? "dev";
+    const slots = await s.read(p, current);
+    if (!loading.isConnected) return;
+    renderProject(s, p, into, envs, current, slots);
+  } catch (error) {
+    if (loading.isConnected) into.replaceChildren(h("p", { class: "error" }, (error as Error).message),
+      h("button", { onClick: () => openProject(s, p, into, env) }, "Retry"));
+  }
+}
+
+function renderProject(s: Session, p: Project, into: HTMLElement, envs: string[], current: string, slots: Awaited<ReturnType<Session["read"]>>) {
   const tabs = h("div", { class: "envs", role: "tablist" }, ...envs.map((e) => h("button", { type: "button", role: "tab", "aria-selected": String(e === current), onClick: () => openProject(s, p, into, e) }, e)));
   const rows = [...slots.values()]
     .filter((x) => x.value !== null)
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((x) => {
       const cell = h("code", { class: "masked" }, "••••••••");
+      let timer: number;
+      function hide() {
+        clearTimeout(timer);
+        cell.textContent = "••••••••";
+        cell.classList.add("masked");
+        reveal.removeAttribute("data-revealed");
+        reveal.textContent = "Reveal";
+      }
       const reveal = h("button", { type: "button", class: "small", onClick: () => {
+        if (reveal.hasAttribute("data-revealed")) return hide();
         cell.textContent = x.value;
         cell.classList.remove("masked");
-        setTimeout(() => { cell.textContent = "••••••••"; cell.classList.add("masked"); }, REVEAL_MS);
+        reveal.setAttribute("data-revealed", "");
+        reveal.textContent = "Hide";
+        timer = window.setTimeout(hide, REVEAL_MS);
       } }, "Reveal");
-      const copy = h("button", { type: "button", class: "small", onClick: async () => { await navigator.clipboard.writeText(x.value!); toast(`Copied ${x.name}; the clipboard is yours to clear.`); } }, "Copy");
+      const copy = h("button", { type: "button", class: "small", onClick: async () => {
+        try { await navigator.clipboard.writeText(x.value!); toast("Copied " + x.name + ". Clear the clipboard when finished."); }
+        catch { toast("Clipboard unavailable. Check your browser permissions.", "error"); }
+      } }, "Copy");
       const edit = h("button", { type: "button", class: "small", onClick: () => editValue(s, p, current, x.name, into) }, "Edit");
       const hist = h("button", { type: "button", class: "small", onClick: () => historyOf(s, p, current, x.name, into) }, "History");
-      return [h("code", {}, x.name), cell, `v${x.version}`, ago(x.createdAt), h("span", { class: "actions" }, reveal, copy, edit, hist)];
+      return { name: x.name.toLowerCase(), hide, cells: [
+        h("code", {}, x.name), cell, "v" + x.version, ago(x.createdAt),
+        h("span", { class: "actions" }, reveal, copy, edit, hist),
+      ] };
     });
   const add = h("button", { type: "button", onClick: () => editValue(s, p, current, null, into) }, "Add variable");
-  into.replaceChildren(h("h2", {}, `${p.workspace}/${p.name}`), tabs, rows.length ? table(["Name", "Value", "Version", "Updated", ""], rows) : h("p", { class: "empty" }, "Empty."), add);
+  const filter = h("input", { type: "search", placeholder: "Filter variable names", "aria-label": "Filter variable names" });
+  const results = h("div");
+  const update = () => {
+    const query = filter.value.trim().toLowerCase();
+    const matching = rows.filter(r => r.name.includes(query)).map(r => r.cells);
+    results.replaceChildren(matching.length ? table(["Name", "Value", "Version", "Updated", ""], matching)
+      : h("p", { class: "empty" }, rows.length ? "No matching names." : "No variables in " + current + "."));
+  };
+  filter.oninput = () => {
+    rows.forEach(row => row.hide());
+    update();
+  };
+  update();
+  into.replaceChildren(h("h2", {}, p.workspace + "/" + p.name), tabs,
+    h("div", { class: "tools" }, filter, add), results);
 }
 
 async function editValue(s: Session, p: Project, env: string, name: string | null, into: HTMLElement) {
-  const nameIn = h("input", { value: name ?? "", required: true, pattern: "[A-Za-z_][A-Za-z0-9_.-]*", readonly: name !== null, "aria-label": "Name" });
+  const nameIn = h("input", { value: name ?? "", required: true, pattern: "[A-Za-z_][A-Za-z0-9_.\\-]*", readonly: name !== null, "aria-label": "Name" });
   const valueIn = h("textarea", { rows: "3", "aria-label": "Value", autocomplete: "off", spellcheck: "false" });
   const dlg = h("dialog", { class: "edit" });
   const form = h(
@@ -106,6 +162,7 @@ async function editValue(s: Session, p: Project, env: string, name: string | nul
   dlg.addEventListener("close", async () => {
     const act = dlg.returnValue;
     dlg.remove();
+    if (!into.isConnected) return;
     try {
       if (act === "save") await s.write(p, env, new Map([[nameIn.value.trim(), valueIn.value]]));
       else if (act === "delete") await s.write(p, env, new Map([[name!, null]]));
@@ -120,7 +177,10 @@ async function editValue(s: Session, p: Project, env: string, name: string | nul
 }
 
 async function historyOf(s: Session, p: Project, env: string, name: string, into: HTMLElement) {
-  const rows = await s.history(p, env, name);
+  const context = into.firstChild;
+  const rows = await s.history(p, env, name).catch(() => null);
+  if (!rows) return toast("Could not load history.", "error");
+  if (!into.isConnected || context !== into.firstChild) return;
   const fk = s.fingerprintKey;
   const dlg = h("dialog", { class: "history" });
   dlg.append(

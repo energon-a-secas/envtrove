@@ -115,8 +115,15 @@ export function filesView(ctx: Ctx): HTMLElement {
     const heading = h("div", { class: "between" }, h("h2", {}, "Scan results", count), h("span", { class: "meta" }, caption));
     count.textContent = String(files.length);
     if (!files.length) return h("div", {}, heading, h("p", { class: "empty" }, "No environment files found. Try a different path or a deeper scan."));
+    const risk = (f: IndexedFile) => f.tracked || (!!f.repo && !f.ignored);
+    const git = h("select", { "aria-label": "Git status" },
+      h("option", { value: "" }, "All Git statuses"),
+      h("option", { value: "risk" }, "Tracked or not ignored"),
+      h("option", { value: "ignored" }, "Ignored"),
+      h("option", { value: "outside" }, "Outside Git"));
     const controls = filters(files.flatMap(f => f.names), "Filter by path or variable name", matches => {
-      const shown = files.filter(f => visible(f.name) && matches(f.path, f.names));
+      const shown = files.filter(f => visible(f.name) && matches(f.path, f.names) &&
+        (!git.value || (git.value === "risk" ? risk(f) : git.value === "ignored" ? f.repo && f.ignored && !f.tracked : !f.repo)));
       count.textContent = shown.length === files.length ? String(files.length) : shown.length + " of " + files.length;
       const pageSize = 50;
       function page(start: number) {
@@ -126,7 +133,7 @@ export function filesView(ctx: Ctx): HTMLElement {
           const action = h("div", { class: "actions" },
             button("Add locally", () => ctx.openLibrary(f.path), "small"),
             active ? button("Import to vault", b => void busy(b, () => review(f, ctx.openVault)), "small") : null);
-          return [details, h("span", { class: "tag" }, templateKind(f.name) ?? f.env ?? "Template"),
+          return [details, h("span", { class: "tag" }, templateKind(f.name) ?? f.env ?? (f.template ? "Template" : "Unspecified")),
             f.tracked ? h("span", { class: "error" }, "Tracked") : f.repo && !f.ignored ? h("span", { class: "error" }, "Not ignored") : f.repo ? "Ignored" : "No repo",
             h("span", { title: when(f.mtime) }, ago(f.mtime)), f.template || templateKind(f.name) || !f.names.length ? "" : action];
         })) : h("p", { class: "empty" }, "No matching files."));
@@ -143,6 +150,12 @@ export function filesView(ctx: Ctx): HTMLElement {
       page(0);
     });
     refreshFilters = () => controls.querySelector("input")!.dispatchEvent(new Event("input"));
+    git.onchange = refreshFilters;
+    controls.append(git, button("Reset filters", () => {
+      controls.querySelector("input")!.value = "";
+      controls.querySelectorAll("select").forEach(select => select.selectedIndex = 0);
+      refreshFilters();
+    }, "small"));
     return h("div", {}, heading, controls, content);
   }
 
@@ -181,6 +194,9 @@ export function filesView(ctx: Ctx): HTMLElement {
       tidyBtn.disabled = false;
     }
   })));
+  folder.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.isComposing) find.click();
+  });
   const tidyBtn = decorated(ShieldCheck, button("Check issues", b => void busy(b, async () => {
     const s = scope();
     if (!s) return;
@@ -205,12 +221,12 @@ export function filesView(ctx: Ctx): HTMLElement {
     if (!q) return;
     void busy(b, () => fill(hits, async () => {
       const r = await api.search(q, everywhere.checked);
-      if (r.source === "local" && r.indexedAt === null) return h("p", { class: "empty" }, "Nothing indexed on this machine yet. Run Find first.");
-      const head = h("p", { class: "meta" }, r.source === "local" ? `From this machine's last find, ${ago(r.indexedAt ?? 0)}.` : "From every machine's last report.");
+      if (r.source === "local" && r.indexedAt === null) return h("p", { class: "empty" }, "Nothing indexed on this machine yet. Scan a folder first.");
+      const head = h("p", { class: "meta" }, r.source === "local" ? `From this machine's last scan, ${ago(r.indexedAt ?? 0)}.` : "From every machine's last report.");
       const all = r.source === "all-machines";
       const rows = h("div");
       refreshHits = () => {
-        const shown = r.rows.filter(x => visible(x.file.split("/").pop()!));
+        const shown = r.rows.filter(x => visible(x.file.split(/[\\/]/).pop()!));
         rows.replaceChildren(shown.length ? table(all ? ["Machine", "Name", "File"] : ["Name", "File"],
           shown.map(x => all ? [x.machine ?? "", h("code", {}, x.name), x.file] : [h("code", {}, x.name), x.file])) :
           h("p", { class: "empty" }, "No matches with these filters."));

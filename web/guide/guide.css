@@ -124,7 +124,7 @@ footer .brand {font-size:18px}
 }
 @media(max-width:900px) {
   nav,footer {gap:18px}
-  .optional {display:none}
+
   #walkthrough {grid-template-columns:1fr;max-width:680px;gap:32px;padding-bottom:52px}
   #walkthrough:before {display:none}
   .steps {display:flex;flex-direction:column}
@@ -134,7 +134,7 @@ footer .brand {font-size:18px}
   .hero {padding:46px 18px}
 }
 @media(max-width:600px) {
-  .repo {display:none}
+
   .example-panel {padding:18px 14px;font-size:14px}
   dialog {overflow:auto;overscroll-behavior:contain}
   dialog img {max-width:none;max-height:none;width:900px}
@@ -154,4 +154,33 @@ footer .brand {font-size:18px}
   .packages>a {font-size:16px}
   footer {gap:12px;font-size:12px;flex-wrap:wrap;height:auto;padding-block:24px}
   footer .brand {font-size:15px}
+}
+
+header {position:sticky;top:0;z-index:3;background:#fbfdfaf7;backdrop-filter:blur(14px)}
+:root {scroll-padding-top:98px}
+#site-links {display:flex;align-items:center;gap:clamp(15px,2.3vw,32px)}
+nav .outline {gap:0}
+nav .outline span:last-child {margin-left:8px}
+.wide-label {white-space:pre}
+#menu-toggle {display:none}
+@media(max-width:900px) {
+  nav {position:relative;gap:12px;height:65px}
+  :root {scroll-padding-top:78px}
+  #menu-toggle {display:grid;place-content:center;order:1;width:44px;height:44px;border:1px solid var(--line);border-radius:10px}
+  #menu-toggle span {width:18px;height:2px;background:currentColor;box-shadow:0 -6px,0 6px}
+  #menu-toggle[aria-expanded=true] {background:var(--mint);color:var(--green)}
+  #site-links {display:none;position:absolute;top:100%;right:0;width:min(320px,100%);background:white;border:1px solid var(--line);border-radius:14px;padding:8px;box-shadow:0 16px 32px #0b382320}
+  #menu-toggle[aria-expanded=true]+#site-links {display:grid;gap:0}
+  #site-links a {padding:13px;border-radius:8px}
+  #site-links a:hover,#site-links a:focus-visible {background:var(--mint);text-decoration:none}
+  #back,.controls button {min-height:44px;min-width:44px}
+  .steps li {scroll-margin-top:8px}
+}
+@media(max-width:500px) {
+  .wide-label {display:none}
+  nav {gap:6px}
+  nav .outline {min-height:44px;padding-inline:9px}
+  .brand {font-size:18px}
+  .bar button {min-width:44px;min-height:44px}
+  .bar {height:44px}
 }

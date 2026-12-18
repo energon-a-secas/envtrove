@@ -23,20 +23,36 @@ function screen(title: string, ...body: (Node | string)[]) {
   root.replaceChildren(h("section", { class: "panel" }, h("h2", {}, title), ...body));
 }
 
-function lock(reason?: string) {
+const LOCKED = "envtrove.locked";
+let hiddenTimer: number | undefined;
+function lock(reason = "Your session is paused.") {
   session = null;
-  if (reason) toast(reason);
-  void route();
+  clearTimeout(idleTimer);
+  clearTimeout(hiddenTimer);
+  try { sessionStorage.setItem(LOCKED, "yes"); } catch { /* Still clear the visible session. */ }
+  document.querySelectorAll("dialog").forEach(dialog => dialog.close("cancel"));
+  document.querySelectorAll(".toast").forEach(t => t.remove());
+  screen("Vault locked", h("p", {}, reason),
+    h("button", { type: "button", onClick: () => {
+      sessionStorage.removeItem(LOCKED);
+      screen("Opening vault…");
+      void route();
+    } }, "Unlock vault"));
 }
 
 function armIdle() {
   clearTimeout(idleTimer);
   idleTimer = window.setTimeout(() => lock("Locked after 10 minutes idle."), IDLE_MS);
 }
-["click", "keydown"].forEach((e) => document.addEventListener(e, () => session && armIdle()));
+["click", "keydown", "input", "scroll"].forEach(e => document.addEventListener(e, () => session && armIdle()));
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden && session) idleTimer = window.setTimeout(() => lock("Locked while the tab was hidden."), 2 * 60 * 1000);
+  clearTimeout(hiddenTimer);
+  if (document.hidden && session) {
+    document.querySelectorAll<HTMLButtonElement>("[data-revealed]").forEach(b => b.click());
+    hiddenTimer = window.setTimeout(() => lock("Locked while the tab was hidden."), 2 * 60 * 1000);
+  }
 });
+window.addEventListener("pagehide", () => { if (session) lock(); });
 
 function connectForm() {
   const url = h("input", { type: "url", required: true, value: settings.url, placeholder: "https://your-deployment.convex.site", "aria-label": "Vault URL" });
@@ -45,22 +61,25 @@ function connectForm() {
     "form",
     { onSubmit: (e: Event) => {
       e.preventDefault();
-      const u = new URL(url.value);
+      let u: URL;
+      try { u = new URL(url.value); } catch { return toast("Enter a valid vault URL.", "error"); }
       if (u.protocol !== "https:" && u.hostname !== "localhost") return toast("The vault URL must be https.", "error");
-      settings = { url: u.origin, clerkKey: clerk.value.trim() || undefined };
+      settings = { ...(u.origin === settings.url ? settings : {}), url: u.origin, clerkKey: clerk.value.trim() || undefined };
       saveSettings(settings);
       void route();
     } },
-    h("label", {}, "Vault URL (the deployment's HTTP actions URL)", url),
-    h("label", {}, "Clerk publishable key, if your vault requires sign-in", clerk),
-    h("button", {}, "Connect"),
+    h("label", {}, "Vault URL", url, h("small", {}, "Use the HTTP actions URL ending in .convex.site.")),
+    h("details", {}, h("summary", {}, "Sign in with Clerk (optional)"), h("label", {}, "Clerk publishable key", clerk)),
+    h("button", { class: "connect" }, "Connect to vault →"),
   );
-  screen("Connect to your vault", h("p", {}, "envtrove keeps your .env values encrypted end to end. This page decrypts them in this browser only, after this browser is approved as a device."), form);
+  screen("Connect to your vault", h("p", {}, "Enter your deployment URL, then approve this browser from a trusted device."), form,
+    h("p", { class: "hint" }, "Working with local files? ", h("a", { href: "../#download" }, "Get the desktop app")));
 }
 
 async function route() {
   try {
     await ready();
+    if (sessionStorage.getItem(LOCKED)) return lock();
     if (!settings.url) return connectForm();
     if (settings.clerkKey) {
       const clerk = await loadClerk(settings.clerkKey);
@@ -69,14 +88,14 @@ async function route() {
       }
       clerk.addListener?.(({ user }: any) => !user && session && lock("Signed out."));
     }
-    if (session) return main("machines");
+    if (session) return main(currentTab());
     const st = await status(settings);
     if (st === "no-keys") return enrollScreen();
     if (st === "revoked") return screen("This browser was revoked", h("button", { type: "button", onClick: async () => { await forgetKeys(settings.url); delete settings.deviceId; saveSettings(settings); void route(); } }, "Forget it and enroll again"));
     if (st === "pending") return pendingScreen();
     session = await unlock(settings);
     armIdle();
-    return main("machines");
+    return main(currentTab());
   } catch (e) {
     screen("Something went wrong", h("p", { class: "error" }, (e as Error).message), h("button", { type: "button", onClick: () => route() }, "Retry"), h("button", { type: "button", class: "link", onClick: connectForm }, "Change vault"));
   }
@@ -88,6 +107,7 @@ function enrollScreen() {
     "Add this browser to the vault",
     h("p", {}, "This browser gets its own key pair, kept in this browser's storage. Another device approves it, or you use the recovery phrase."),
     h("label", {}, "Name", name),
+    h("button", { type: "button", class: "link", onClick: connectForm }, "Change vault"),
     h("button", { type: "button", onClick: async () => {
       try {
         await enroll(settings, name.value.replace(/[^A-Za-z0-9_.-]/g, "-"));
@@ -126,12 +146,23 @@ async function pendingScreen() {
 const TABS = { machines: "Machines", search: "Search", projects: "Projects", devices: "Devices", audit: "Audit" } as const;
 type Tab = keyof typeof TABS;
 
+function currentTab(): Tab {
+  const name = location.hash.slice(1);
+  return Object.hasOwn(TABS, name) ? name as Tab : "machines";
+}
+window.addEventListener("hashchange", () => {
+  if (!session) return;
+  document.querySelectorAll("dialog").forEach(dialog => dialog.close("cancel"));
+  void main(currentTab());
+});
+
 async function main(tab: Tab) {
+  if (!session) return;
   const s = session!;
-  const nav = h("nav", { class: "tabs", "aria-label": "Sections" }, ...Object.entries(TABS).map(([k, label]) => h("button", { type: "button", "aria-current": k === tab ? "page" : undefined, onClick: () => main(k as Tab) }, label)));
-  const body = h("div", { class: "body" }, h("p", { class: "loading" }, "Loading..."));
+  const nav = h("nav", { class: "tabs", "aria-label": "Sections" }, ...Object.entries(TABS).map(([k, label]) => h("a", { href: "#" + k, "aria-current": k === tab ? "page" : undefined }, label)));
+  const body = h("div", { class: "body", role: "region", "aria-label": TABS[tab] }, h("p", { class: "loading" }, "Loading..."));
   root.replaceChildren(
-    h("div", { class: "bar" }, nav, h("button", { type: "button", class: "link", onClick: () => lock("Locked.") }, "Lock")),
+    h("div", { class: "bar" }, nav, h("button", { type: "button", class: "lock", onClick: () => lock() }, "Lock")),
     body,
   );
   try {
@@ -139,11 +170,11 @@ async function main(tab: Tab) {
       tab === "machines" ? await machinesView(s)
       : tab === "search" ? await searchView(s)
       : tab === "projects" ? await projectsView(s)
-      : tab === "devices" ? await devicesView(s, () => main("devices"))
+      : tab === "devices" ? await devicesView(s, () => { if (session === s && body.isConnected) void main("devices"); })
       : await auditView(s);
     body.replaceChildren(view);
   } catch (e) {
-    body.replaceChildren(h("p", { class: "error" }, (e as Error).message));
+    body.replaceChildren(h("p", { class: "error" }, (e as Error).message), h("button", { onClick: () => main(tab) }, "Retry"));
   }
 }
 

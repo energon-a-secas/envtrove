@@ -9,24 +9,12 @@
   <link rel="icon" href="../mark.svg">
   <link rel="stylesheet" href="style.css">
   <meta name="envtrove-defaults" content="__DEFAULTS__">
-  <style>
-    .home {display:inline-flex;align-items:center;gap:8px;margin-bottom:32px;text-decoration:none;font-size:20px;font-weight:680;letter-spacing:-.04em;color:var(--text)}
-    .top, main, .foot {width:min(1140px, 100% - 42px)}
-    .panel {border-radius:16px;padding:26px}
-    .panel h2 {margin-top:0;letter-spacing:-.04em}
-    button:not(.link,.small,.tabs button) {background:#087458;color:white;border-color:#087458}
-    .tabs {display:flex;flex-wrap:wrap}
-    .body {overflow:auto}
-    @media (prefers-color-scheme: light) {
-      :root {--bg:#f6faf7;--text:#102e27;--muted:#4f6860;--accent:#087658;--line:#d6e3dd}
-    }
-  </style>
 </head>
-<body>
+<body class="dashboard">
   <header class="top">
-    <a href="../" class="home"><img width="28" height="28" src="../mark.svg" alt=""> Envtrove</a>
+    <div class="mast"><a href="../" class="home"><img width="28" height="28" src="../mark.svg" alt=""> Envtrove</a><a href="../#walkthrough">Walkthrough ↗</a></div>
     <h1>Vault dashboard</h1>
-    <p>For your self-hosted vault. For local libraries, <a href="../#walkthrough">use the desktop app</a>.</p>
+    <p>Manage projects and devices in your self-hosted vault.</p>
   </header>
   <main id="app" aria-live="polite"><p class="loading">Loading...</p></main>
   <footer class="foot">

@@ -36,8 +36,8 @@ const banner = document.getElementById("banner")!;
 document.getElementById("brand")!.prepend(icon(Layers, 29));
 const icons = { library: HardDrive, vault: Vault, files: FolderSearch, machines: Monitor, settings: Settings2 };
 function renderNav() {
-  nav.replaceChildren(...TABS.map(([id, label]) => {
-    const b = button(label, () => show(id), undefined, { "aria-current": app.tab === id ? "page" : undefined });
+  nav.replaceChildren(...TABS.map(([id, label], index) => {
+    const b = button(label, () => { if (id !== app.tab) show(id); }, undefined, { title: label + " (⌘ or Ctrl + " + (index + 1) + ")", "aria-current": app.tab === id ? "page" : undefined });
     b.prepend(icon(icons[id], 19));
     return b;
   }));
@@ -67,23 +67,30 @@ function renderBanner() {
   );
 }
 
+// Only keep the discovery view, which contains paths and names. Drop it on connection refresh.
+let discovery: HTMLElement | undefined;
+let discoveryScroll = 0;
+
 function show(tab: Tab, projectId?: string, env?: string) {
   maskAll();
+  if (app.tab === "files" && discovery?.isConnected) discoveryScroll = window.scrollY;
   app.tab = tab;
   renderNav();
   const s = app.state;
   let view: HTMLElement;
   if (tab === "library") view = libraryView(() => show("files"), projectId);
-  else if (tab === "files") view = filesView({ openLibrary: path => show("library", path), state: s, engine: app.engine, reloadEngine, openVault: (id, e) => show("vault", id, e) });
+  else if (tab === "files") view = discovery ??= filesView({ openLibrary: path => show("library", path), state: s, engine: app.engine, reloadEngine, openVault: (id, e) => show("vault", id, e) });
   else if (tab === "settings" && app.info) view = settingsView({ info: app.info, engine: app.engine, state: s, checkNow: checkUpdates });
-  else if (tab === "machines") view = s.status === "active" ? machinesView() : h("section", { class: "panel" }, h("p", {}, "Connect this machine to a vault first, in the Vault tab."));
+  else if (tab === "machines") view = s.status === "active" ? machinesView() : h("section", { class: "panel" }, h("h2", {}, "Connect a vault to see machines"), h("p", {}, "Approve devices and review which projects need attention across your machines."), button("Connect vault", () => show("vault")));
   else if (tab === "vault") view = s.status === "active" ? vaultView({ projectId, env, discover: () => show("files"), defaultEnv: app.engine?.defaultEnv ?? "dev" }) : onboardingView(s, () => void refresh());
   else view = h("p", { class: "loading" }, "Loading...");
   const title = { library: "Local library", files: "File discovery", vault: "Credential vault", machines: "Machines", settings: "Settings" };
   const retry = button("", () => void refresh(), "small", { title: "Refresh connection", "aria-label": "Refresh connection" });
   retry.append(icon(RefreshCw, 16));
   main.replaceChildren(h("div", { class: "between heading" }, h("h1", {}, title[tab]), h("div", { class: "device" }, icon(Monitor, 16), s.deviceName || "This machine", retry)), view);
-  window.scrollTo(0, 0);
+  window.scrollTo(0, tab === "files" ? discoveryScroll : 0);
+  main.querySelector("h1")!.tabIndex = -1;
+  main.querySelector("h1")!.focus({ preventScroll: true });
 }
 
 async function reloadEngine(): Promise<EngineInfo | null> {
@@ -98,6 +105,8 @@ async function reloadEngine(): Promise<EngineInfo | null> {
 let started = false;
 async function refresh() {
   maskAll();
+  discovery = undefined;
+  discoveryScroll = 0;
   main.replaceChildren(h("p", { class: "loading" }, "Loading..."));
   // Both finish before deciding, so the decision reads this refresh's engine info.
   const [state] = await Promise.allSettled([api.state(), reloadEngine()]);
@@ -141,5 +150,13 @@ async function start() {
   auto();
   window.setInterval(auto, UPDATE_EVERY_MS);
 }
+
+document.addEventListener("keydown", event => {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || document.querySelector("dialog[open]")) return;
+  const target = TABS[Number(event.key) - 1];
+  if (!target || !started) return;
+  event.preventDefault();
+  if (app.tab !== target[0]) show(target[0]);
+});
 
 void start();

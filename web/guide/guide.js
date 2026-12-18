@@ -49,8 +49,12 @@ for (const button of document.querySelectorAll("#expand, #screen")) {
 zoom.addEventListener("click", e => {
   if (e.target !== zoom.querySelector("img")) zoom.close();
 });
-const requested = new URLSearchParams(location.search).get("step");
-show(Math.max(0, steps.findIndex(button => button.getAttribute("aria-controls") === requested)), false);
+function syncStep() {
+  const requested = new URLSearchParams(location.search).get("step");
+  show(Math.max(0, steps.findIndex(button => button.getAttribute("aria-controls") === requested)), false);
+}
+syncStep();
+window.addEventListener("popstate", syncStep);
 document.querySelector(".steps").addEventListener("keydown", event => {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const delta = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
@@ -72,3 +76,25 @@ function updateExample() {
 level.addEventListener("change", updateExample);
 override.addEventListener("change", updateExample);
 updateExample();
+
+const menu = document.querySelector("#menu-toggle");
+const links = document.querySelector("#site-links");
+function collapse() {
+  menu.setAttribute("aria-expanded", "false");
+}
+menu.addEventListener("click", () => {
+  menu.setAttribute("aria-expanded", String(menu.getAttribute("aria-expanded") !== "true"));
+});
+document.addEventListener("click", e => {
+  if (!menu.contains(e.target)) collapse();
+});
+document.addEventListener("focusin", e => {
+  if (!menu.contains(e.target) && !links.contains(e.target)) collapse();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && menu.getAttribute("aria-expanded") === "true") {
+    collapse();
+    menu.focus();
+  }
+});
+matchMedia("(max-width:900px)").addEventListener("change", collapse);
