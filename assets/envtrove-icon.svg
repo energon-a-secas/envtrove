@@ -1,39 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- Envtrove app icon: a closed chest (the trove) with a lock plate in the dashboard accent, on a
-       dark tile with the platform margin. `npm run icon` in desktop/ regenerates
-       desktop/src-tauri/icons from this file. -->
-  <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#24423a"/>
-      <stop offset="1" stop-color="#0f1115"/>
-    </linearGradient>
-    <radialGradient id="sheen" cx="0.3" cy="0" r="1">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/>
-      <stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="chest" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#f4faf7"/>
-      <stop offset="1" stop-color="#c9e6d8"/>
-    </linearGradient>
-    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#8fd3b4"/>
-      <stop offset="1" stop-color="#5fae8b"/>
-    </linearGradient>
-  </defs>
-  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#tile)"/>
-  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#sheen)"/>
-  <rect x="72" y="72" width="880" height="880" rx="192" fill="none" stroke="#7cc4a4" stroke-opacity="0.35" stroke-width="8"/>
-  <!-- lid -->
-  <path d="M252 452 V404 Q252 286 370 286 H654 Q772 286 772 404 V452 Z" fill="url(#chest)"/>
-  <!-- body -->
-  <rect x="252" y="482" width="520" height="276" rx="44" fill="url(#chest)"/>
-  <!-- straps -->
-  <rect x="330" y="286" width="34" height="166" fill="#0f1115" fill-opacity="0.12"/>
-  <rect x="660" y="286" width="34" height="166" fill="#0f1115" fill-opacity="0.12"/>
-  <rect x="330" y="482" width="34" height="276" fill="#0f1115" fill-opacity="0.12"/>
-  <rect x="660" y="482" width="34" height="276" fill="#0f1115" fill-opacity="0.12"/>
-  <!-- lock plate with keyhole -->
-  <rect x="446" y="404" width="132" height="168" rx="30" fill="url(#plate)" stroke="#0f1115" stroke-opacity="0.25" stroke-width="6"/>
-  <circle cx="512" cy="468" r="24" fill="#0f1115"/>
-  <path d="M498 480 H526 L536 536 H488 Z" fill="#0f1115"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Envtrove">
+  <!-- Neorgon icon family v2: a sealed cell with a keyhole: values locked before they leave. Tile: the Energon hexagon, rounded; one glyph in the product colour. -->
+  <path d="M32 5 55.4 18.5v27L32 59 8.6 45.5v-27Z" fill="#0a1612" stroke="#0a1612" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M32 17l12.5 7.2v14.6L32 46l-12.5-7.2V24.2Z" fill="none" stroke="#8fd3b4" stroke-width="3.2" stroke-linejoin="round"/>
+  <circle cx="32" cy="29.5" r="3.4" fill="#8fd3b4"/>
+  <path d="M30.3 31.5h3.4l1 6.5h-5.4Z" fill="#8fd3b4"/>
 </svg>

@@ -1,3 +1,9 @@
-<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="#087858" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round">
-<path d="m2 9 14-7 14 7-14 7zM2 16l14 7 14-7M2 23l14 7 14-7"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Envtrove">
+  <!-- Neorgon icon family v2: a sealed cell with a keyhole: values locked before they leave. Tile: the Energon hexagon, rounded; one glyph in the product colour. -->
+  <path d="M32 5 55.4 18.5v27L32 59 8.6 45.5v-27Z" fill="#0a1612" stroke="#0a1612" stroke-width="6" stroke-linejoin="round"/>
+  <g transform="translate(32 32) scale(1.22) translate(-32 -32)">
+  <path d="M32 17l12.5 7.2v14.6L32 46l-12.5-7.2V24.2Z" fill="none" stroke="#8fd3b4" stroke-width="3.2" stroke-linejoin="round"/>
+  <circle cx="32" cy="29.5" r="3.4" fill="#8fd3b4"/>
+  <path d="M30.3 31.5h3.4l1 6.5h-5.4Z" fill="#8fd3b4"/>
+  </g>
 </svg>
