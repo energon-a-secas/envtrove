@@ -4,7 +4,7 @@ import type { ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { HEADER, MAX_SKEW_MS, NAME_RE, SLUG_RE, approvalString, revokeString, signingString } from "./lib/protocol";
+import { HEADER, MAX_SKEW_MS, NAME_RE, SLUG_RE, approvalString, deleteProjectString, revokeString, signingString } from "./lib/protocol";
 
 type Device = { _id: Id<"devices">; status: "pending" | "active" | "revoked"; name: string; kind?: "cli" | "browser"; accountWrap?: string };
 type Handler = (ctx: ActionCtx, req: { device: Device; body: any; url: URL }) => Promise<unknown>;
@@ -251,6 +251,28 @@ route(
       name: str(body.name, SLUG_RE, "project name"),
       wrappedKey: body.wrappedKey,
     });
+  }),
+);
+
+// Permanent: the project, its wrapped key and every version of every value in every environment.
+// Like revoking a machine it needs the account key's signature, so a stolen machine session alone
+// cannot erase history.
+route(
+  "POST",
+  "/v1/projects/delete",
+  signed(async (ctx, { device, body }) => {
+    const projectId = str(body.projectId, /^[0-9a-f-]{36}$/, "projectId");
+    const acct = await ctx.runQuery(internal.vault.getAccount, {});
+    if (!acct || !isB64(body.authSig, 200) || !verifySig(acct.authPub, deleteProjectString(projectId), body.authSig))
+      throw new HttpError(403, "deletion not signed by the account key");
+    if (!(await ctx.runQuery(internal.vault.getProject, { projectId }))) throw new HttpError(404, "no such project");
+    let removed = 0;
+    for (let i = 0; i < 1000; i++) {
+      const r = (await ctx.runMutation(internal.vault.deleteProject, { by: device._id, projectId })) as { removed: number; done: boolean };
+      removed += r.removed;
+      if (r.done) return { removed };
+    }
+    throw new HttpError(503, "project only partly deleted; run the delete again to finish");
   }),
 );
 

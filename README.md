@@ -102,6 +102,7 @@ No other machine at hand? `envtrove enroll --url ... --recover` approves with th
 | `pull [repo] [--all]` / `push [--prune]` | Write a git-ignored `.env` (owner-only) / upload one, names shown, asks first |
 | `set NAME` / `unset NAME` / `get NAME` / `ls` | One variable; `set` reads a hidden prompt or stdin, never argv |
 | `history NAME` / `restore NAME --version N` | Versions, shown as fingerprints |
+| `projects` / `projects delete ws/name [--yes]` | List vault projects / delete one with every environment and version, for good; you type its name to confirm |
 | `status` / `doctor [repo]` / `doctor --machine` | Needs vs vault vs this machine, with fix commands; tools and git identity per root |
 | `machines` | Gaps on every enrolled machine, from each one's last report |
 | `sync netlify --site S [--context production]` | Vault environment to a Netlify site context |
@@ -261,8 +262,9 @@ and the universal DMG into a draft release, writes `latest.json` for the updater
   server cannot swap, move or replay a ciphertext without decryption failing.
 - Every request is signed over method, path, timestamp, nonce and body hash. Stale timestamps,
   replayed nonces, and unknown, pending or revoked devices are rejected.
-- Approving or revoking a machine needs a signature from a key derived from the account key, so a
-  stolen machine session alone cannot add another machine.
+- Approving or revoking a machine, and deleting a project, need a signature from a key derived
+  from the account key, so a stolen machine session alone cannot add another machine or erase a
+  project's history.
 - The inventory (`find`, `status`) holds names, paths and keyed BLAKE2b fingerprints. The
   fingerprint key comes from the account key, so the server cannot test guesses.
 - Syncs decrypt on your machine and send each value straight to Netlify or GitHub (GitHub values
