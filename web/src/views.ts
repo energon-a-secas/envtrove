@@ -1,3 +1,4 @@
+import { ApiError } from "../../src/core/api";
 import type { Session, Project } from "../../src/core/session";
 import { parseRemote } from "../../src/core/inventory";
 import { searchIndex } from "../../src/scan/search";
@@ -52,10 +53,14 @@ export async function searchView(s: Session): Promise<HTMLElement> {
   return h("div", {}, h("p", { class: "hint" }, "Names only. Values never leave the machines' own files or the encrypted vault."), input, results);
 }
 
-export async function projectsView(s: Session): Promise<HTMLElement> {
+/** Sent up from an open project once it is gone, so the list around it reloads. */
+const PROJECT_DELETED = "envtrove:project-deleted";
+
+export async function projectsView(s: Session, refresh: () => void): Promise<HTMLElement> {
   const projects = (await s.projects(true)).filter((p) => !(p.workspace === "envtrove" && p.name === "integrations"));
   if (!projects.length) return h("p", { class: "empty" }, "No projects yet. Import a file from the desktop app to get started.");
   const detail = h("div", { class: "detail" }, h("p", { class: "empty" }, "Choose a project to view its environments."));
+  detail.addEventListener(PROJECT_DELETED, refresh);
   const query = h("input", { type: "search", placeholder: "Find a project", "aria-label": "Find a project" });
   const list = h("ul", { class: "projects" });
   const items = projects.sort((a, b) => (a.workspace + "/" + a.name).localeCompare(b.workspace + "/" + b.name)).map(p => {
@@ -128,6 +133,14 @@ function renderProject(s: Session, p: Project, into: HTMLElement, envs: string[]
       ] };
     });
   const add = h("button", { type: "button", onClick: () => editValue(s, p, current, null, into) }, "Add variable");
+  const del = h("button", { type: "button", class: "small danger" }, "Delete project…");
+  let opening = false; // a second click while it loads would open a second dialog; disabling would drop the focus
+  del.addEventListener("click", async () => {
+    if (opening) return;
+    opening = true;
+    await deleteProject(s, p, into);
+    opening = false;
+  });
   const filter = h("input", { type: "search", placeholder: "Filter variable names", "aria-label": "Filter variable names" });
   const results = h("div");
   const update = () => {
@@ -142,7 +155,54 @@ function renderProject(s: Session, p: Project, into: HTMLElement, envs: string[]
   };
   update();
   into.replaceChildren(h("h2", {}, p.workspace + "/" + p.name), tabs,
-    h("div", { class: "tools" }, filter, add), results);
+    h("div", { class: "tools" }, filter, add), results, del);
+}
+
+/** Deleting a project erases its history too, so the person types its name, as in the CLI. */
+async function deleteProject(s: Session, p: Project, into: HTMLElement) {
+  const label = p.workspace + "/" + p.name;
+  const context = into.firstChild;
+  const contents = await s.contents(p).catch((e: Error) => void toast(e.message, "error"));
+  if (!contents || !into.isConnected || context !== into.firstChild) return;
+  const typed = h("input", { autocomplete: "off", spellcheck: "false", placeholder: label });
+  const ok = h("button", { value: "delete", class: "danger", disabled: true }, "Delete for good");
+  typed.addEventListener("input", () => (ok.disabled = typed.value.trim() !== label));
+  const dlg = h("dialog", { class: "edit", "aria-label": `Delete ${label}` });
+  const cancel = h("button", { type: "button", onClick: () => dlg.close() }, "Cancel");
+  const form = h(
+    "form",
+    { method: "dialog" },
+    h("h3", {}, `Delete ${label}?`),
+    h("p", {}, "This removes every environment, value and past version of this project from the vault, for every machine. It cannot be undone."),
+    contents.length
+      ? h("ul", {}, ...contents.map((x) => h("li", {}, h("code", {}, x.env), `: ${x.variables} variable(s)`)))
+      : h("p", { class: "meta" }, "No variables stored."),
+    h("label", {}, `Type ${label} to confirm`, typed),
+    h("menu", {}, cancel, ok),
+  );
+  dlg.append(form);
+  // Open until the vault answers, so nothing is typed into a page that is about to be redrawn.
+  let busy = false;
+  dlg.addEventListener("cancel", (e) => busy && e.preventDefault());
+  dlg.addEventListener("close", () => dlg.remove());
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (busy || typed.value.trim() !== label) return;
+    busy = typed.disabled = cancel.disabled = ok.disabled = true;
+    ok.textContent = "Deleting...";
+    const removed = await s.deleteProject(p).catch((e: Error) => {
+      // A browser cannot tell a missing route from a missing server: both fail before the answer.
+      const old = e instanceof ApiError && e.status === 0 ? ". If the other tabs work, its backend is older than this page: run `npx convex deploy` from an up-to-date checkout" : "";
+      toast(e.message + old, "error");
+    });
+    dlg.close();
+    if (removed === undefined) return;
+    toast(`Deleted ${label} (${removed} stored version(s)).`);
+    into.dispatchEvent(new CustomEvent(PROJECT_DELETED));
+  });
+  document.body.append(dlg);
+  dlg.showModal();
+  typed.focus();
 }
 
 async function editValue(s: Session, p: Project, env: string, name: string | null, into: HTMLElement) {

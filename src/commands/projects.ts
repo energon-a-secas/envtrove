@@ -1,6 +1,5 @@
 import type { Command } from "commander";
-import { q } from "../core/api.js";
-import { Session, type Project } from "../core/session.js";
+import { Session } from "../core/session.js";
 import { confirmTyped, out, table } from "../core/ui.js";
 import { SLUG_RE } from "../../convex/lib/protocol.js";
 import { INTEGRATIONS } from "./sync.js";
@@ -15,23 +14,13 @@ export function parseProjectRef(ref: string): { workspace: string; name: string 
   return { workspace, name };
 }
 
-/** How many variables are set in each environment. Reads names only; nothing is decrypted. */
-export async function projectContents(s: Session, p: Project): Promise<{ env: string; variables: number }[]> {
-  const rows: { env: string; variables: number }[] = [];
-  for (const env of await s.envs(p)) {
-    const slots = await s.api.get<{ ciphertext: string | null }[]>("/v1/secrets" + q({ projectId: p.projectId, env }));
-    rows.push({ env, variables: slots.filter((x) => x.ciphertext !== null).length });
-  }
-  return rows;
-}
-
 /** Shows what a project holds, asks for its name typed back, then deletes it from the vault for good. */
 export async function deleteProject(s: Session, ref: string, opts: { yes?: boolean; prompt?: (q: string) => Promise<string> } = {}) {
   const { workspace, name } = parseProjectRef(ref);
   const label = `${workspace}/${name}`;
   const p = await s.findProject(workspace, name);
   if (!p) throw new Error(`no vault project ${label}; \`envtrove projects\` lists them`);
-  const contents = await projectContents(s, p);
+  const contents = await s.contents(p);
   out(label);
   if (contents.length === 0) out("  no variables stored");
   for (const x of contents) out(`  ${x.env}: ${x.variables} variable(s)`);

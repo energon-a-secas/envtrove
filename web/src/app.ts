@@ -169,7 +169,7 @@ async function main(tab: Tab) {
     const view =
       tab === "machines" ? await machinesView(s)
       : tab === "search" ? await searchView(s)
-      : tab === "projects" ? await projectsView(s)
+      : tab === "projects" ? await projectsView(s, () => { if (session === s && body.isConnected) void main("projects"); })
       : tab === "devices" ? await devicesView(s, () => { if (session === s && body.isConnected) void main("devices"); })
       : await auditView(s);
     body.replaceChildren(view);

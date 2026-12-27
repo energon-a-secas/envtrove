@@ -9,6 +9,7 @@ import { handle } from "../src/app/bridge";
 import { RelayStore, parseKeys } from "../src/app/relay";
 import { generateDeviceKeys, ready } from "../src/core/crypto";
 import { saveConfig } from "../src/core/config";
+import { Session } from "../src/core/session";
 import { BOOTSTRAP, URL_, backend, dumpDb, gitRepo, machine } from "./helpers";
 
 const SECRET = "sk_live_bridge_value_0123456789";
@@ -194,8 +195,29 @@ describe("bridge operations", () => {
     expect((await ok("find", { paths: [a.home], maxDepth: 0, offline: true })).files).toEqual([]);
     expect(await call("find", { paths: [a.home], maxDepth: -1 })).toMatchObject({ ok: false });
 
+    // Deleting a project: counts first, then only with its name typed back, and only that project.
+    expect(await ok("projectContents", { projectId: set1.projectId })).toEqual([{ env: "dev", variables: 2 }]);
+    for (const confirm of [undefined, "shop", "personal/blog"])
+      expect(await call("deleteProject", { projectId: set1.projectId, confirm })).toMatchObject({ ok: false, code: "bad-request" });
+    expect(await ok("projects")).toHaveLength(2);
+    expect(await ok("deleteProject", { projectId: set1.projectId, confirm: "personal/shop" })).toEqual({ label: "personal/shop", removed: 4 });
+    expect((await ok("projects")).map((p: any) => p.name)).toEqual(["blog"]);
+    expect(await call("deleteProject", { projectId: set1.projectId, confirm: "personal/shop" })).toMatchObject({ ok: false, code: "bad-request" });
+
     const all = results.join("\n") + (await dumpDb(t));
     for (const v of [SECRET, SECRET2]) expect(all).not.toContain(v);
+  });
+
+  it("keeps the sync tokens out of reach of a delete", async () => {
+    const { fetch } = backend();
+    machine("bridge-tokens").use();
+    await handle({ op: "setup", args: { url: URL_, bootstrapToken: BOOTSTRAP, name: "mac" } }, { fetch });
+    const s = await Session.open({ fetch });
+    const { project } = await s.ensureProject("envtrove", "integrations");
+    await s.write(project, "default", new Map([["NETLIFY_AUTH_TOKEN", SECRET]]));
+    const r = await handle({ op: "deleteProject", args: { projectId: project.projectId, confirm: "envtrove/integrations" } }, { fetch });
+    expect(r).toMatchObject({ ok: false, code: "bad-request" });
+    expect([...(await s.values(project, "default")).keys()]).toEqual(["NETLIFY_AUTH_TOKEN"]);
   });
 
   it("keeps a local library encrypted, scopes defaults, and syncs only reviewed outputs", async () => {

@@ -91,6 +91,16 @@ export class Session {
     return this.api.get<string[]>("/v1/envs" + q({ projectId: p.projectId }));
   }
 
+  /** How many variables are set in each environment. Reads names only; nothing is decrypted. */
+  async contents(p: Project): Promise<{ env: string; variables: number }[]> {
+    const rows: { env: string; variables: number }[] = [];
+    for (const env of await this.envs(p)) {
+      const slots = await this.api.get<{ ciphertext: string | null }[]>("/v1/secrets" + q({ projectId: p.projectId, env }));
+      rows.push({ env, variables: slots.filter((x) => x.ciphertext !== null).length });
+    }
+    return rows;
+  }
+
   /** Latest value of every variable in one environment, decrypted in memory. Deleted ones are left out. */
   async read(p: Project, env: string): Promise<Map<string, SecretSlot>> {
     const rows = await this.api.get<{ name: string; version: number; ciphertext: string | null; createdAt: number }[]>(

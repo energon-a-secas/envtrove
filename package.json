@@ -16,7 +16,9 @@
     "zero-knowledge",
     "cli",
     "netlify",
-    "github-actions"
+    "github-actions",
+    "vercel",
+    "cloudflare-workers"
   ],
   "type": "module",
   "bin": {

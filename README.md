@@ -23,8 +23,9 @@ server with the values.
   `.env.example`, scans code for `process.env.X` and friends, and `envtrove status` shows per repo
   what is required, what the vault has, what this machine has, and what the code uses but never
   declares. `envtrove machines` does the same for every enrolled machine.
-- **Deploy.** `envtrove sync netlify` and `envtrove sync github` push a vault environment to a
-  Netlify site context or to GitHub Actions secrets. The tokens live in the vault too.
+- **Deploy.** `envtrove sync` pushes a vault environment to a Netlify site, GitHub Actions secrets, a
+  Vercel project, a Cloudflare Worker or a Convex deployment. The tokens live in the vault too.
+  See [Sync to a host](#sync-to-a-host).
 - **Leak guard.** `envtrove hook install` adds a pre-commit hook that blocks a commit containing
   any of the repo's real secret values, not only values that look like keys.
 - **History.** Every write is a version; `envtrove history` and `envtrove restore` undo mistakes.
@@ -107,8 +108,11 @@ No other machine at hand? `envtrove enroll --url ... --recover` approves with th
 | `machines` | Gaps on every enrolled machine, from each one's last report |
 | `sync netlify --site S [--context production]` | Vault environment to a Netlify site context |
 | `sync github --repo owner/name [--environment E]` | Vault environment to GitHub Actions secrets |
+| `sync vercel [--project P] [--target production]` | Vault environment to one Vercel environment |
+| `sync cloudflare --worker W` | Vault environment to a Cloudflare Worker's secrets |
+| `sync convex --deployment D` | Vault environment to a Convex deployment's variables |
 | `sync` | Every sync saved in `.envtrove.json` with `--save` |
-| `token set netlify\|github` | Store an integration token, encrypted in the vault |
+| `token set <service>` | Store a token for `netlify`, `github`, `vercel`, `cloudflare` or `convex`, encrypted in the vault |
 | `guard [--staged]` / `hook install` | Block commits containing a known secret value |
 | `devices` / `approve` / `revoke` / `audit` | Machines and the audit log |
 
@@ -121,11 +125,29 @@ What a repo needs is read in this order: `.env.schema` (Varlock decorators `@req
 `.env.example` / `.sample` / `.template` / `.dist`, then code references (reported as
 "undeclared"), then `netlify.toml`, compose files and GitHub Actions `secrets.*` references.
 
+## Sync to a host
+
+Every sync prints a plan with names only and asks before it writes. `--dry-run` stops at the plan,
+`--only A,B` sends part of the environment, `--prune` deletes what the vault does not have, and
+`--save` keeps an applied sync in `.envtrove.json` (destinations, never tokens) for a plain
+`envtrove sync`. A sync saved with `--only` never sends another name and never prunes.
+Versions up to 0.2.0-rc.4 did not keep the names: save such a sync again.
+
+| Host | Token (`envtrove token set ...`, or the variable) | Good to know |
+|---|---|---|
+| Netlify | `netlify`, `NETLIFY_AUTH_TOKEN` | Writes one deploy context, and `--prune` stays inside it. `all` is the value every context shares |
+| GitHub Actions | `github`, `GITHUB_TOKEN`, or the `gh` login | Secrets cannot be read back, so existing ones are always rewritten |
+| Vercel | `vercel`, `VERCEL_TOKEN` | Uses the project from `vercel link` without `--project`. A value Vercel shares between environments is skipped, unless `--split` gives this one its own. New variables are created as sensitive, except in development or with a public prefix like `NEXT_PUBLIC_` |
+| Cloudflare Workers | `cloudflare`, `CLOUDFLARE_API_TOKEN` with "Workers Scripts Write" | Existing secrets are always rewritten, and each run puts a new version of the Worker live. The Worker must exist; a wrangler environment is a Worker named `<name>-<environment>` |
+| Convex | `convex`, `CONVEX_DEPLOY_KEY` | One deploy key per cloud deployment, with permission to view and write environment variables. All changes go in one request. Variables marked as secret in Convex are not listed: a create may replace one, and `--prune` leaves them |
+
+Vercel and Netlify use new values from the next deploy on.
+
 ## Dashboard
 
 The [vault dashboard](https://energon-a-secas.github.io/envtrove/dashboard/) shows every
-machine's view, searches every `.env` the CLI has indexed, reveals, edits and restores values, and
-approves or revokes devices. It decrypts in the browser; the vault still sees only ciphertext.
+machine's view, searches every `.env` the CLI has indexed, reveals, edits and restores values,
+deletes projects, and approves or revokes devices. It decrypts in the browser; the vault still sees only ciphertext.
 
 The browser is a device like any other: it makes its own keys (kept in this browser's
 IndexedDB, so anyone who can read the profile can copy them; see Clerk below), asks to enroll, and is approved with `envtrove approve <code>` or the recovery
@@ -169,7 +191,8 @@ What it does:
   again after 30 seconds); Copy puts it on the clipboard, marked to stay out of clipboard history,
   and clears it after 45 seconds. Set and delete variables, see a variable's history as
   fingerprints and restore an earlier version, and pull a `.env` into a folder you pick (owner-only
-  file, refused when git tracks it, a warning when git does not ignore it).
+  file, refused when git tracks it, a warning when git does not ignore it). **Delete project**
+  shows what the project holds and asks for its name; its values and history are gone for good.
 - **Files.** Enter a folder path, browse to one, or choose a saved path. Under **Scan options &
   saved paths**, choose how deep to search and use **Check issues** to flag Git exposure and
   conflicting values. Scans recognize dotenv assignments in files such as `.env.local`,
@@ -267,8 +290,9 @@ and the universal DMG into a draft release, writes `latest.json` for the updater
   project's history.
 - The inventory (`find`, `status`) holds names, paths and keyed BLAKE2b fingerprints. The
   fingerprint key comes from the account key, so the server cannot test guesses.
-- Syncs decrypt on your machine and send each value straight to Netlify or GitHub (GitHub values
-  are sealed to the repository key first).
+- Syncs decrypt on your machine and send each value straight to the host you named (GitHub values
+  are sealed to the repository key first). The text of a host's error is hidden when it quotes a
+  value that was sent, or six characters of one in a row.
 
 Not protected: malware on an enrolled machine; variable **names** and file paths, which the
 server sees; deletion by someone with your Convex admin access (history makes it recoverable).
@@ -292,9 +316,8 @@ and tests only.
 
 ## Roadmap
 
-1. More sync targets: Convex deployment env, Cloudflare Workers secrets, Vercel.
-2. Read-only CI identities scoped to one project and environment.
-3. Encrypted offline cache, rotate-by dates, single binaries for Homebrew and Scoop.
+1. Read-only CI identities scoped to one project and environment.
+2. Encrypted offline cache, rotate-by dates, single binaries for Homebrew and Scoop.
 
 ## License
 

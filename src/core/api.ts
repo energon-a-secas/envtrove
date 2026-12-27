@@ -51,8 +51,13 @@ export class Api {
       throw new ApiError(0, `cannot reach ${this.baseUrl} (${(e as Error).message})`);
     }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new ApiError(res.status, (data as any).error ?? `HTTP ${res.status}`);
+    if (!res.ok) throw new ApiError(res.status, (data as any).error ?? (res.status === 404 ? this.noRoute(method, pathAndQuery) : `HTTP ${res.status}`));
     return data as T;
+  }
+
+  /** Every error of ours has a message. A bare 404 is Convex itself: no such route on that deployment. */
+  private noRoute(method: string, pathAndQuery: string): string {
+    return `${this.baseUrl} has no ${method} ${pathAndQuery.split("?")[0]}. If the vault URL is right, its backend is older than this envtrove: run \`npx convex deploy\` from an up-to-date checkout`;
   }
 
   get = <T = any>(p: string) => this.call<T>("GET", p);

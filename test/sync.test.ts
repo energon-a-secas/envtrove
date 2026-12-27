@@ -27,7 +27,7 @@ describe("netlify sync", () => {
       { key: "CHANGED", values: [{ context: "production", value: "old" }] },
       { key: "MASKED", is_secret: true, values: [{ context: "production" }] },
       { key: "OTHER_CTX", values: [{ context: "dev", value: "x" }] },
-      { key: "STALE", values: [{ context: "all", value: "s" }] },
+      { key: "STALE", values: [{ id: "v-1", context: "production", value: "s" }] },
     ]);
     const t = netlifyTarget({ site: "my-site", context: "production", token: "tok", fetch });
     const values = new Map([["SAME", "v1"], ["CHANGED", "new"], ["MASKED", "m"], ["OTHER_CTX", "y"], ["NEW_ONE", "n"]]);
@@ -45,6 +45,26 @@ describe("netlify sync", () => {
     ]);
     expect(writes.find((x) => x.method === "DELETE")!.url).toContain("/env/STALE?site_id=site-1");
     expect(calls.every((x) => x.auth === "Bearer tok")).toBe(true);
+  });
+
+  it("prunes only the chosen context, never another context's value", async () => {
+    const existing = [
+      { key: "ONLY_PROD", values: [{ id: "v-1", context: "production", value: "a" }] },
+      { key: "BOTH", values: [{ id: "v-2", context: "dev", value: "b" }, { id: "v-3", context: "production", value: "c" }] },
+      { key: "ONLY_DEV", values: [{ id: "v-4", context: "dev", value: "d" }] },
+      { key: "EVERYWHERE", values: [{ id: "v-5", context: "all", value: "e" }] },
+    ];
+    const { calls, fetch } = fakeNetlify(existing);
+    const t = netlifyTarget({ site: "my-site", context: "production", token: "tok", fetch });
+    const plan = await t.plan(new Map(), { prune: true });
+    expect(plan.remove).toEqual(["ONLY_PROD", "BOTH"]);
+    expect(plan.skipped.map((s) => s.name)).toEqual(["EVERYWHERE"]);
+    await t.apply(new Map(), plan);
+    expect(calls.filter((x) => x.method === "DELETE").map((x) => x.url.split("/env/")[1])).toEqual(["ONLY_PROD?site_id=site-1", "BOTH/value/v-3?site_id=site-1"]);
+
+    // "all" is one more context: variables without a value there are some other sync's.
+    const all = await netlifyTarget({ site: "my-site", context: "all", token: "tok", fetch }).plan(new Map(), { prune: true });
+    expect(all.remove).toEqual(["EVERYWHERE"]);
   });
 
   it("leaves extra variables alone without --prune", async () => {
