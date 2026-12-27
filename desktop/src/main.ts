@@ -102,10 +102,30 @@ async function reloadEngine(): Promise<EngineInfo | null> {
   return app.engine;
 }
 
+// Set up, but the state could not be read. A vault that answered with an error (a deleted
+// deployment, a bad signature) shows as unreachable, which offers to connect anew; anything
+// else (a keychain that said no) only offers to try again. Never the first-run forms.
+function unread(reason: unknown): State {
+  const code = codeOf(reason);
+  const vault = code === "vault-error" || code === "unreachable" || code === "timeout";
+  return { status: vault ? "unreachable" : "error", url: app.engine?.url ?? undefined, deviceId: app.engine?.deviceId ?? undefined, error: errorText(reason) };
+}
+
+// Of the latest refresh: when it asked for the state, and whether a warning has come since.
+let stateAskedAt = 0;
+let warned = false;
 // Any operation can be the first to see it. The Files tab stays as it is: it works without the vault.
-whenKeyChanged(() => {
+whenKeyChanged(async (askedAt) => {
+  const read = stateAskedAt;
+  let now: State = { ...app.state, status: "key-changed" };
+  if (askedAt < read) {
+    // A recovery may lie between the two, so the vault says how it stands now.
+    now = await api.state().catch(unread);
+    if (now.status === "active" || read !== stateAskedAt) return;
+  }
   if (app.state.status !== "active") return;
-  app.state = { ...app.state, status: "key-changed" };
+  warned = true;
+  app.state = now;
   if (app.tab === "vault" || app.tab === "machines") show(app.tab);
   else renderNav();
 });
@@ -115,22 +135,20 @@ async function refresh() {
   maskAll();
   discovery = undefined;
   discoveryScroll = 0;
-  main.replaceChildren(h("p", { class: "loading" }, "Loading..."));
+  const loading = h("p", { class: "loading" }, "Loading...");
+  main.replaceChildren(loading);
+  const asked = (stateAskedAt = performance.now());
+  warned = false;
   // Both finish before deciding, so the decision reads this refresh's engine info.
   const [state] = await Promise.allSettled([api.state(), reloadEngine()]);
+  if (asked !== stateAskedAt) return; // the refresh after this one draws
+  if (warned) return void (loading.isConnected && show(app.tab)); // newer than this answer
   if (state.status === "fulfilled") app.state = state.value;
   else if (!app.engine?.url) {
     renderNav();
     main.replaceChildren(problem(state.reason, () => void refresh()));
     return;
-  } else {
-    // Set up, but the state could not be read. A vault that answered with an error (a deleted
-    // deployment, a bad signature) shows as unreachable, which offers to connect anew; anything
-    // else (a keychain that said no) only offers to try again. Never the first-run forms.
-    const code = codeOf(state.reason);
-    const vault = code === "vault-error" || code === "unreachable" || code === "timeout";
-    app.state = { status: vault ? "unreachable" : "error", url: app.engine.url, deviceId: app.engine.deviceId ?? undefined, error: errorText(state.reason) };
-  }
+  } else app.state = unread(state.reason);
   if (app.tab === "files" && !started && app.state.status !== "none") app.tab = "vault";
   started = true;
   show(app.tab);

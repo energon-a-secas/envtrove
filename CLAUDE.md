@@ -22,6 +22,9 @@ setup and the security model are in `README.md`; read its "Security model" befor
   browser's `envtrove.known@<vault>` entry, never its settings, which tabs overwrite).
   Only `setup` and the recovery phrase may replace it; `checkedAccountKey` in `src/core/session.ts`
   is the one place that opens a sealed copy.
+- **A browser's enrollment in a vault is one IndexedDB record,** its keys together with the id the
+  vault knows them by (`Device` in `web/src/store.ts`). Look it up when it is needed: another tab may
+  have replaced it. Never keep it in the settings, which hold only the vault opened last.
 - **`convex/_generated/` is the typed output of `npx convex dev`;** commit it when the functions
   change. `npx convex dev` also appends a Convex block to this file and writes `AGENTS.md`; drop both.
 - **`CLERK_JWT_ISSUER_DOMAIN` must exist on every deployment** (empty keeps Clerk off): Convex

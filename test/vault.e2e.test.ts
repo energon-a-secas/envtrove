@@ -277,6 +277,11 @@ describe("vault end to end", () => {
     // What versions up to 0.2.0-rc.4 send when the first entry of that name is the revoked one.
     const authSig = c.sign(c.accountAuthKeys(s.accountKey).sec, revokeString(req.deviceId));
     await expect(s.api.post("/v1/devices/revoke", { deviceId: req.deviceId, authSig })).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/already revoked/) });
+    // With two old entries of one name, the message says which one it means.
+    const again = await enrollRequest({ url: URL_, name: "pc", fetch });
+    await revoke(s, "pc");
+    for (const [entry, r] of [[req.code, req], [again.code, again], [again.deviceId, again], ["pc", req]] as const)
+      await expect(revoke(s, entry)).rejects.toThrow(`pc (${r.code}) is already revoked`);
   });
 
   it("recovers a new machine with the phrase, and refuses a wrong phrase", async () => {

@@ -247,6 +247,9 @@ describe("bridge operations", () => {
     for (const [name, args] of [["projects"], ["devices"], ["machines"], ["find", scan], ["tidy", scan]] as const)
       expect(await op(name, args)).toEqual({ ok: false, code: "key-changed", error: expect.stringMatching(/different account key.*Vault tab/) });
     expect(await op("find", { ...scan, offline: true })).toMatchObject({ ok: true, data: { reported: false } });
+    // A vault out of reach is another matter: the scan stays on this machine.
+    const down = async () => Promise.reject(new TypeError("no answer"));
+    expect(await handle({ op: "find", args: scan }, { fetch: down })).toMatchObject({ ok: true, data: { reported: false } });
     expect(await op("recover", { phrase })).toMatchObject({ ok: true });
     expect((await op("state")).data.status).toBe("active");
     expect((await op("projects")).ok).toBe(true);
