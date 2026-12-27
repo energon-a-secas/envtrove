@@ -21,15 +21,10 @@ export interface RepoCtx {
   env: string;
 }
 
-function repoRoot(dir: string | undefined): string {
-  const repo = findRepoRoot(dir ? expandPath(dir) : process.cwd());
-  if (!repo) throw new Error("not inside a git repository");
-  return repo;
-}
-
 export function repoCtx(dir: string | undefined, envOpt: string | undefined): RepoCtx {
   const cfg = loadConfig();
-  const repo = repoRoot(dir);
+  const repo = findRepoRoot(dir ? expandPath(dir) : process.cwd());
+  if (!repo) throw new Error("not inside a git repository");
   const link = resolveLink(cfg, repo);
   const env = envOpt ?? link.env ?? cfg.defaultEnv;
   if (!SLUG_RE.test(env)) throw new Error(`invalid environment name: ${env}`);
@@ -261,7 +256,8 @@ export function register(program: Command) {
       const token = await fromToken(o.env);
       if (token) {
         if (o.all) throw new Error(`${TOKEN_VAR} reads one project; --all needs an enrolled machine`);
-        const r = writeEnv({ ...token, repo: repoRoot(repo) }, token.values, o);
+        const dir = repo ? expandPath(repo) : process.cwd(); // may be in no repo; writeEnv then wants --force
+        const r = writeEnv({ ...token, repo: findRepoRoot(dir) ?? dir }, token.values, o);
         return out(`Wrote ${r.count} variable(s) to ${r.file}`);
       }
       const s = await Session.open();

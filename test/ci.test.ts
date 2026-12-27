@@ -179,6 +179,10 @@ describe("CI tokens", () => {
     process.env.ENVTROVE_TOKEN = token;
     await expect(fromToken("dev", { fetch })).rejects.toThrow("ENVTROVE_TOKEN reads ws/app [prod], not dev");
     expect((await fromToken("prod", { fetch }))!.values.size).toBe(2);
+    // GitHub passes an empty string for a secret that is missing: never fall back to this machine's own access.
+    process.env.ENVTROVE_TOKEN = "";
+    await expect(fromToken(undefined, { fetch })).rejects.toThrow(/ENVTROVE_TOKEN is empty/);
+    process.env.ENVTROVE_TOKEN = token;
     machine("ci-runner").use();
     await expect(Session.open({ fetch })).rejects.toThrow(/ENVTROVE_TOKEN works with `run`, `pull`, `get` and `ci mask` only/);
   });
@@ -213,11 +217,11 @@ describe("the commands in a CI job", () => {
       forward = (req, body) => fetch(URL_ + req.url, { method: req.method, headers: req.headers as Record<string, string>, body: body.length ? body.toString() : undefined });
       const runner = machine("ci-job");
       const repo = gitRepo(runner.home, "app", { ".envtrove.json": '{"workspace":"ws","project":"app","env":"dev"}' });
-      const cli = (args: string[], env: Record<string, string> = {}) =>
+      const cli = (args: string[], env: Record<string, string> = {}, cwd = repo) =>
         new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
           const root = path.resolve(__dirname, "..");
           const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), path.join(root, "src/cli.ts"), ...args], {
-            cwd: repo,
+            cwd,
             env: { ...process.env, ENVTROVE_HOME: runner.home, ENVTROVE_KEYSTORE: "", ENVTROVE_TOKEN: token, GITHUB_ACTIONS: "", ...env },
           });
           let stdout = "", stderr = "";
@@ -240,8 +244,15 @@ describe("the commands in a CI job", () => {
       expect(fs.readFileSync(path.join(repo, ".env"), "utf8")).toContain(`STRIPE_KEY=${PROD}`);
       expect((await cli(["pull", "--all"])).stderr).toMatch(/reads one project/);
 
-      const outside = await cli(["ci", "mask"]);
-      expect(outside).toMatchObject({ code: 2, stdout: "" });
+      // A build folder with no .git: only on request, since nothing there keeps the file out of git.
+      const loose = path.join(runner.home, "loose");
+      fs.mkdirSync(loose);
+      expect((await cli(["pull"], {}, loose)).stderr).toMatch(/being in no git repo/);
+      expect(await cli(["pull", "--force"], {}, loose)).toMatchObject({ code: 0 });
+      expect(fs.readFileSync(path.join(loose, ".env"), "utf8")).toContain(`STRIPE_KEY=${PROD}`);
+
+      const elsewhere = await cli(["ci", "mask"]);
+      expect(elsewhere).toMatchObject({ code: 2, stdout: "" });
       const masked = await cli(["ci", "mask"], { GITHUB_ACTIONS: "true" });
       expect(masked.stdout.split("\n")).toContain(`::add-mask::${PROD}`);
       expect(masked.stderr).toContain("too short: CERT");
@@ -253,7 +264,7 @@ describe("the commands in a CI job", () => {
         expect(r).toMatchObject({ code: 2, stdout: "" });
         expect(r.stderr).toMatch(/works with `run`, `pull`, `get` and `ci mask` only/);
       }
-      expect(fs.readdirSync(runner.home).sort()).toEqual(["app", "show.cjs"]); // no key, config or cache left behind
+      expect(fs.readdirSync(runner.home).sort()).toEqual(["app", "loose", "show.cjs"]); // no key, config or cache left behind
     } finally {
       server.close();
     }

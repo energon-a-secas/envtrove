@@ -1,5 +1,6 @@
 ## New in this release
 
+- Update every machine before you add a new one. The approval code is now 16 characters and covers both of a machine's keys; versions up to 0.2.0-rc.4 show 8 and cannot approve, or be approved by, this one.
 - Envtrove now verifies signed update packages. This preview has no Windows publisher signature or Apple notarization.
 - Manage projects offline with a passphrase-protected local library at `~/envtrove/.envs` or in a folder you choose.
 - Scan custom paths, hide example and default files, and import selected names into your local library or a connected vault.

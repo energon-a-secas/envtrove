@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Api } from "../src/core/api";
-import { loadConfig, saveConfig } from "../src/core/config";
+import { knownAccount, loadConfig, rememberAccount, saveConfig } from "../src/core/config";
 import * as c from "../src/core/crypto";
 import { keyAccount, keyStore } from "../src/core/keystore";
 import { Session } from "../src/core/session";
@@ -10,7 +10,7 @@ import { approve, enrollRequest, recoverSelf, revoke, setup } from "../src/comma
 import { pull, push, repoCtx } from "../src/commands/secrets";
 import { computeStatus } from "../src/commands/discover";
 import { guard } from "../src/commands/guard";
-import { HEADER, deleteProjectString } from "../convex/lib/protocol";
+import { HEADER, deleteProjectString, revokeString } from "../convex/lib/protocol";
 import { deleteProject } from "../src/commands/projects";
 import { BOOTSTRAP, URL_, backend, dumpDb, gitRepo, machine, tree } from "./helpers";
 
@@ -175,33 +175,107 @@ describe("vault end to end", () => {
     expect(req.code).toMatch(/^[0-9A-F]{4}(-[0-9A-F]{4}){3}$/);
   });
 
-  it("refuses an account key that someone put in its place on the deployment", async () => {
-    const { t, fetch, mac, phrase, s } = await firstMachine();
-    // Sealing a key to a device takes only its public half, which the tables hold.
-    const planted = c.generateKey();
-    const swap = () =>
+  describe("when someone who can edit the deployment plants an account key of their own", () => {
+    /** Sealing a key to a device takes only its public half, which the tables hold. */
+    const plant = (t: Awaited<ReturnType<typeof firstMachine>>["t"], planted: Uint8Array, name?: string) =>
       t.run(async (ctx) => {
-        for (const d of await ctx.db.query("devices").collect()) if (d.status === "active") await ctx.db.patch(d._id, { accountWrap: c.sealTo(d.boxPub, planted) });
+        for (const d of await ctx.db.query("devices").collect())
+          if (name === undefined || d.name === name) await ctx.db.patch(d._id, { status: "active", accountWrap: c.sealTo(d.boxPub, planted) });
       });
+
+    it("stops on every device that knew the real one, however it learned it", async () => {
+      const { t, fetch, mac, phrase, s } = await firstMachine();
+      const real = c.accountAuthKeys(s.accountKey).pub;
+      const pc = machine("pc");
+      pc.use();
+      const req = await enrollRequest({ url: URL_, name: "pc", fetch });
+      mac.use();
+      await approve(await Session.open({ fetch }), req.code);
+      pc.use();
+      expect(knownAccount(URL_)).toBeUndefined();
+      await Session.open({ fetch }); // the first key an approved machine opens is the one it keeps
+      const late = machine("late");
+      late.use();
+      await enrollRequest({ url: URL_, name: "late", fetch });
+      await recoverSelf(phrase, { fetch });
+
+      await plant(t, c.generateKey());
+      for (const m of [mac, pc, late]) {
+        m.use();
+        expect(knownAccount(URL_)).toBe(real);
+        await expect(Session.open({ fetch })).rejects.toThrow(/different account key/);
+      }
+    });
+
+    it("stops on a machine that has to join again, until the phrase vouches for the key", async () => {
+      const { t, fetch, mac, phrase, s } = await firstMachine();
+      const pc = machine("pc");
+      pc.use();
+      await enrollRequest({ url: URL_, name: "pc", fetch });
+      await recoverSelf(phrase, { fetch });
+      await t.run(async (ctx) => {
+        for (const d of await ctx.db.query("devices").collect()) if (d.name === "pc") await ctx.db.delete(d._id);
+      });
+      await expect(Session.open({ fetch })).rejects.toThrow(/unknown device/);
+      const again = await enrollRequest({ url: URL_, name: "pc", fetch });
+      mac.use();
+      await approve(await Session.open({ fetch }), again.code);
+      await plant(t, c.generateKey(), "pc");
+      pc.use();
+      await expect(Session.open({ fetch })).rejects.toThrow(/different account key/);
+      await expect(recoverSelf(phrase, { fetch })).rejects.toThrow(/different account key/);
+      await plant(t, s.accountKey, "pc");
+      await recoverSelf(phrase, { fetch });
+      await Session.open({ fetch });
+    });
+
+    it("does not take the vault's word that a machine is approved when the phrase was asked for", async () => {
+      const { t, fetch, phrase } = await firstMachine();
+      const pc = machine("pc");
+      pc.use();
+      await enrollRequest({ url: URL_, name: "pc", fetch });
+      await plant(t, c.generateKey(), "pc"); // while the person types 24 words
+      await expect(recoverSelf(c.newRecoveryPhrase(), { fetch })).rejects.toThrow(/phrase does not match/);
+      await expect(recoverSelf(phrase, { fetch })).rejects.toThrow(/different account key/);
+      await expect(Session.open({ fetch })).rejects.toThrow(/different account key/);
+    });
+  });
+
+  it("keeps one known account key per vault, outside the config, and only warns when it cannot save one", async () => {
+    const { fetch, mac, s } = await firstMachine();
+    const config = path.join(mac.home, "config", "config.toml");
+    const before = fs.readFileSync(config, "utf8");
+    const known = path.join(mac.home, "config", "known-vaults.json");
+    fs.rmSync(known);
+    fs.mkdirSync(known); // stands in for a folder that cannot be written
+    const warned: string[] = [];
+    const write = process.stderr.write;
+    process.stderr.write = ((x: string) => (warned.push(String(x)), true)) as typeof write;
+    try {
+      expect(() => rememberAccount(URL_, "x")).not.toThrow();
+    } finally {
+      process.stderr.write = write;
+    }
+    expect(warned.join("")).toMatch(/could not remember/);
+    fs.rmdirSync(known);
+    await Session.open({ fetch });
+    expect(fs.readFileSync(config, "utf8")).toBe(before); // opening never rewrites the config
+    // The same machine on a second vault: its key is another one, and that is no conflict.
+    rememberAccount("https://second.convex.site", "another key");
+    await Session.open({ fetch });
+    expect(knownAccount(URL_)).toBe(c.accountAuthKeys(s.accountKey).pub);
+    expect(fs.readdirSync(path.dirname(known)).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("does not tell an older client that revoking an old entry ended the new one", async () => {
+    const { fetch, s } = await firstMachine();
     const pc = machine("pc");
     pc.use();
     const req = await enrollRequest({ url: URL_, name: "pc", fetch });
-    mac.use();
-    await approve(await Session.open({ fetch }), req.code);
-    pc.use();
-    expect(loadConfig().accountPub).toBeUndefined();
-    await Session.open({ fetch }); // the first key an approved machine opens is the one it keeps
-    const late = machine("late");
-    late.use();
-    await enrollRequest({ url: URL_, name: "late", fetch });
-    await recoverSelf(phrase, { fetch }); // the phrase itself vouches for the key
-
-    await swap();
-    for (const m of [mac, pc, late]) {
-      m.use();
-      expect(loadConfig().accountPub).toBe(c.accountAuthKeys(s.accountKey).pub);
-      await expect(Session.open({ fetch })).rejects.toThrow(/different account key/);
-    }
+    await revoke(s, "pc");
+    // What versions up to 0.2.0-rc.4 send when the first entry of that name is the revoked one.
+    const authSig = c.sign(c.accountAuthKeys(s.accountKey).sec, revokeString(req.deviceId));
+    await expect(s.api.post("/v1/devices/revoke", { deviceId: req.deviceId, authSig })).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/already revoked/) });
   });
 
   it("recovers a new machine with the phrase, and refuses a wrong phrase", async () => {

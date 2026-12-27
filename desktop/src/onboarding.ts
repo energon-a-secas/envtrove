@@ -156,6 +156,7 @@ function pending(state: State, done: () => void): HTMLElement {
       h("p", {}, "Approve this machine from one that is already in the vault: Envtrove, Machines tab, or the command line:"),
       h("p", { class: "code" }, state.code ?? ""),
       h("pre", {}, `envtrove approve ${state.code ?? ""}`),
+      h("p", { class: "hint" }, "Envtrove 0.2.0-rc.4 and older cannot approve it: update that machine first."),
       h("p", { class: "meta" }, `Vault: ${state.url}`),
       button("Check again", done),
     ),

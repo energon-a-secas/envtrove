@@ -55,7 +55,9 @@ export function machinesView(): HTMLElement {
                 ? button("Revoke", (b) => void busy(b, async () => {
                     const text = d.reads
                       ? `CI jobs that use this token stop working. If it leaked, rotate the values of ${d.reads}.`
-                      : `${d.name} can no longer read or change the vault. Values it already pulled stay on that machine; rotate the important ones.`;
+                      : d.status === "pending"
+                        ? `${d.name} is still waiting for approval and never had the vault's key.`
+                        : `${d.name} can no longer read or change the vault. Values it already pulled stay on that machine; rotate the important ones.`;
                     if (!(await confirmBox(`Revoke ${d.name}?`, text, "Revoke", true))) return;
                     await api.revoke(d.id);
                     toast(`Revoked ${d.name}.`);

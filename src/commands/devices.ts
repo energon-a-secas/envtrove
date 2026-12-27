@@ -1,12 +1,12 @@
 import os from "node:os";
 import type { Command } from "commander";
 import { Api, vaultUrl, type Fetch } from "../core/api.js";
-import { loadConfig, saveConfig } from "../core/config.js";
+import { loadConfig, rememberAccount, saveConfig } from "../core/config.js";
 import { approvalString, revokeString } from "../../convex/lib/protocol.js";
 import { deviceCode, isCodeOf, pendingByCode, scopeLabel, type Scope } from "../core/code.js";
 import * as c from "../core/crypto.js";
 import { keyAccount, keyStore } from "../core/keystore.js";
-import { Session } from "../core/session.js";
+import { recoverWith, Session } from "../core/session.js";
 import { ago, ask, err, out, table } from "../core/ui.js";
 
 const defaultName = () => os.hostname().replace(/[^A-Za-z0-9_.-]/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 64) || "device";
@@ -35,7 +35,8 @@ export async function setup(opts: { url: string; name?: string; bootstrapToken?:
   });
   await keyStore().save(keyAccount(url), keys);
   const cfg = loadConfig();
-  saveConfig({ ...cfg, url, deviceId, deviceName: name, accountPub: c.accountAuthKeys(accountKey).pub });
+  saveConfig({ ...cfg, url, deviceId, deviceName: name });
+  rememberAccount(url, c.accountAuthKeys(accountKey).pub);
   return { deviceId, phrase, name };
 }
 
@@ -51,7 +52,8 @@ export async function enrollRequest(opts: { url: string; name?: string; fetch?: 
     boxPub: keys.boxPub,
   });
   await keyStore().save(keyAccount(url), keys);
-  saveConfig({ ...loadConfig(), url, deviceId, deviceName: name, accountPub: undefined });
+  // What this machine knows about the vault's account key stays: joining again does not vouch for a new one.
+  saveConfig({ ...loadConfig(), url, deviceId, deviceName: name });
   return { deviceId, code: deviceCode(keys), keys, url };
 }
 
@@ -62,15 +64,7 @@ export async function recoverSelf(phrase: string, opts: { fetch?: Fetch } = {}) 
   const keys = await keyStore().load(keyAccount(cfg.url));
   if (!keys) throw new Error("device keys missing; run `envtrove enroll` again");
   const api = new Api(cfg.url, { deviceId: cfg.deviceId, signSec: keys.signSec }, opts.fetch);
-  const me = await api.get<{ status: string; recovery?: { wrap: string; salt: string } }>("/v1/me");
-  if (me.status === "active") return;
-  if (!me.recovery) throw new Error("the vault has no recovery wrap");
-  const accountKey = c.unwrapWithRecovery(phrase, me.recovery.salt, me.recovery.wrap);
-  const accountWrap = c.sealTo(keys.boxPub, accountKey);
-  const auth = c.accountAuthKeys(accountKey);
-  const authSig = c.sign(auth.sec, approvalString(cfg.deviceId, keys.signPub, keys.boxPub, accountWrap));
-  await api.post("/v1/devices/approve", { deviceId: cfg.deviceId, accountWrap, authSig });
-  saveConfig({ ...loadConfig(), accountPub: auth.pub });
+  await recoverWith(phrase, api, keys, cfg.deviceId, (pub) => rememberAccount(cfg.url!, pub));
 }
 
 export type DeviceRow = {
@@ -139,7 +133,7 @@ export function register(program: Command) {
         out("This machine is enrolled.");
         return;
       }
-      out(`Requested. On an enrolled machine run:\n\n  envtrove approve ${r.code}\n\nand check it shows the same code: ${r.code}`);
+      out(`Requested. On an enrolled machine run:\n\n  envtrove approve ${r.code}\n\nType the code from this screen; approve refuses any other machine. Envtrove 0.2.0-rc.4 and older\ncannot approve it: update the other machine first, or use --recover.`);
       if (!o.wait) return;
       err("Waiting for approval (Ctrl+C to stop; `envtrove recover` also works later)...");
       const api = new Api(r.url, { deviceId: r.deviceId, signSec: r.keys.signSec });
@@ -195,6 +189,11 @@ export function register(program: Command) {
     .action(async (dev) => {
       const d = await revoke(await Session.open(), dev);
       const scope = scopeLabel(d);
-      out(`Revoked ${d.name}. ${scope ? `If its token leaked, rotate the values of ${scope}.` : "It held the account key, so rotate any secret you think it could have read."}`);
+      const after = scope
+        ? `If its token leaked, rotate the values of ${scope}.`
+        : d.status === "pending"
+          ? "It was still waiting for approval and never had the account key."
+          : "It held the account key, so rotate any secret you think it could have read.";
+      out(`Revoked ${d.name}. ${after}`);
     });
 }

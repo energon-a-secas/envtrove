@@ -31,6 +31,28 @@ jobs:
       - run: npm run build
       - run: node dist/envtrove.mjs --help
 
+  # action.yml, the way another repository's job uses it. The default shell on Windows is PowerShell.
+  action:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./
+      - run: envtrove --version
+      # Without a usable token it stops with its own message, not with a missing module.
+      - shell: bash
+        env:
+          ENVTROVE_TOKEN: envtrove_ci_nothing
+        run: |
+          if out=$(envtrove run -- node --version 2>&1); then echo "::error::ran without a valid token"; exit 1; fi
+          grep "is not a whole envtrove CI token" <<< "$out"
+
   # The desktop app (desktop/): checks, the sidecar smoke test, the Rust tests and an unsigned
   # build for the runner's own architecture, with no updater artifacts. Signing and the
   # universal macOS build happen only in release.yml.

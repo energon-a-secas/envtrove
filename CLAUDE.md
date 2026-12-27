@@ -18,6 +18,9 @@ setup and the security model are in `README.md`; read its "Security model" befor
 - **A CI token is refused everywhere by default.** `signed()` in `convex/http.ts` turns
   `kind: "ci"` away from every route not marked `ci: true`, and the one that is takes its scope
   from the token's own row, never from the request. `test/ci.test.ts` walks every route.
+- **A device trusts one account key per vault** (`known-vaults.json`, or the dashboard's settings).
+  Only `setup` and the recovery phrase may replace it; `checkedAccountKey` in `src/core/session.ts`
+  is the one place that opens a sealed copy.
 - **`convex/_generated/` is the typed output of `npx convex dev`;** commit it when the functions
   change. `npx convex dev` also appends a Convex block to this file and writes `AGENTS.md`; drop both.
 - **`CLERK_JWT_ISSUER_DOMAIN` must exist on every deployment** (empty keeps Clerk off): Convex

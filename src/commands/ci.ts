@@ -22,7 +22,8 @@ export async function create(s: Session, name: string, at: { workspace: string; 
 /** The values this command's token reads, or undefined when there is no token. `-e` may only confirm the token's environment. */
 export async function fromToken(env: string | undefined, opts: { fetch?: Fetch } = {}): Promise<CiValues | undefined> {
   const raw = process.env[TOKEN_VAR];
-  if (!raw) return undefined;
+  if (raw === undefined) return undefined;
+  if (!raw.trim()) throw new Error(`${TOKEN_VAR} is empty: the CI secret is missing or misspelled, or this run (a pull request from a fork, say) does not get secrets`);
   const r = await readWithToken(raw, opts);
   if (env !== undefined && env !== r.env) throw new Error(`${TOKEN_VAR} reads ${r.workspace}/${r.projectName} [${r.env}], not ${env}`);
   err(`envtrove: using ${TOKEN_VAR}, ${r.workspace}/${r.projectName} [${r.env}], ${r.values.size} variable(s)`);

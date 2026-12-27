@@ -1,5 +1,5 @@
 import { ready } from "../../src/core/crypto";
-import type { Session } from "../../src/core/session";
+import { AccountKeyChanged, type Session } from "../../src/core/session";
 import { loadClerk } from "./clerk";
 import { h, toast } from "./dom";
 import { forgetKeys, loadSettings, saveSettings, type WebSettings } from "./store";
@@ -97,6 +97,7 @@ async function route() {
     armIdle();
     return main(currentTab());
   } catch (e) {
+    if (e instanceof AccountKeyChanged) return screen("This vault's account key changed", h("p", { class: "error" }, "The vault sent a different account key than the one this browser knows, so nothing was read or written. If you did not set the vault up again yourself, someone changed it on the deployment. If you did, enter its new recovery phrase."), phraseForm("Check it with the recovery phrase", "Check the phrase"));
     screen("Something went wrong", h("p", { class: "error" }, (e as Error).message), h("button", { type: "button", onClick: () => route() }, "Retry"), h("button", { type: "button", class: "link", onClick: connectForm }, "Change vault"));
   }
 }
@@ -124,23 +125,27 @@ async function pendingScreen() {
   const { deviceCode } = await import("../../src/core/code");
   const keys = await loadKeys(settings.url);
   const code = keys ? deviceCode(keys) : "?";
-  const phrase = h("textarea", { rows: "3", "aria-label": "Recovery phrase", autocomplete: "off", spellcheck: "false" });
   screen(
     "Waiting for approval",
     h("p", {}, "On a machine that is already enrolled, run:"),
     h("pre", {}, `envtrove approve ${code}`),
-    h("p", {}, "and check it shows the same code: ", h("strong", {}, code)),
+    h("p", {}, "Type the code from this screen; approve refuses any other device. Envtrove 0.2.0-rc.4 and older cannot approve it: update that machine first."),
     h("button", { type: "button", onClick: () => route() }, "I approved it"),
-    h("details", {}, h("summary", {}, "Use the recovery phrase instead"), phrase, h("button", { type: "button", onClick: async () => {
-      try {
-        await recover(settings, phrase.value);
-        phrase.value = "";
-        void route();
-      } catch (e) {
-        toast((e as Error).message, "error");
-      }
-    } }, "Approve with the phrase")),
+    phraseForm("Use the recovery phrase instead", "Approve with the phrase"),
   );
+}
+
+function phraseForm(summary: string, action: string) {
+  const phrase = h("textarea", { rows: "3", "aria-label": "Recovery phrase", autocomplete: "off", spellcheck: "false" });
+  return h("details", {}, h("summary", {}, summary), phrase, h("button", { type: "button", onClick: async () => {
+    try {
+      await recover(settings, phrase.value);
+      phrase.value = "";
+      void route();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  } }, action));
 }
 
 const TABS = { machines: "Machines", search: "Search", projects: "Projects", devices: "Devices", audit: "Audit" } as const;

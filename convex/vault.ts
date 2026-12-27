@@ -159,6 +159,8 @@ export const revoke = internalMutation({
   handler: async (ctx, { by, deviceId }) => {
     const d = await ctx.db.get(deviceId);
     if (!d) throw new Error("no such device");
+    // Names are used again, and versions up to 0.2.0-rc.4 take the first entry with that name.
+    if (d.status === "revoked") throw new Error("that entry is already revoked; if a newer one has the same name, revoke it by its code or id");
     await dropDevice(ctx, d);
     await audit(ctx, by, "device.revoke", `${d.name} (${deviceId})`);
   },

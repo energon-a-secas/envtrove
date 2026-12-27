@@ -88,6 +88,7 @@ menu { display: flex; justify-content: flex-end; padding: 0; }
 .dashboard summary { cursor:pointer; color:var(--accent); padding:10px 0; }
 .dashboard input, .dashboard textarea { font-size:16px; min-width:0; }
 .dashboard label { font-size:14px; font-weight:550; color:var(--text); }
+.dashboard button.small, .dashboard td[data-label=Status] { white-space:nowrap; }
 .dashboard small { color:var(--muted); font-weight:400; font-size:13px; }
 .dashboard button { min-height:40px; font-weight:550; }
 .dashboard button:not(.danger,.link,.small,.lock,.envs button) { background:#087458; border-color:#087458; color:white; }

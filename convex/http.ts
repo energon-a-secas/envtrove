@@ -198,12 +198,12 @@ route(
   "GET",
   "/v1/me",
   signed(
-    async (ctx, { device }) => {
+    async (ctx, { device, url }) => {
       const res: Record<string, unknown> = { deviceId: device._id, name: device.name, status: device.status };
       if (device.status === "active") res.accountWrap = device.accountWrap;
-      else {
-        // A pending device may self-approve with the recovery phrase. The wrap is useless without it:
-        // 24 words (256 bits) behind Argon2id.
+      if (device.status !== "active" || url.searchParams.get("recovery") === "1") {
+        // With the recovery phrase a pending device approves itself, and an active one checks the
+        // account key it was given. The wrap is useless without it: 24 words (256 bits) behind Argon2id.
         const acct = await ctx.runQuery(internal.vault.getAccount, {});
         res.recovery = acct && { wrap: acct.recoveryWrap, salt: acct.recoverySalt };
       }

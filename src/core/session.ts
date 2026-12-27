@@ -1,8 +1,8 @@
 // An unlocked vault on this machine: device keys from the keychain, account key unwrapped from
 // the server's sealed copy. Nothing here writes plaintext to disk.
 import { Api, q, type Fetch } from "./api.js";
-import { deleteProjectString } from "../../convex/lib/protocol.js";
-import { loadConfig, saveConfig, type Config } from "./config.js";
+import { approvalString, deleteProjectString } from "../../convex/lib/protocol.js";
+import { knownAccount, loadConfig, rememberAccount, type Config } from "./config.js";
 import { TOKEN_VAR } from "./ci.js";
 import * as c from "./crypto.js";
 import { keyAccount, keyStore } from "./keystore.js";
@@ -29,9 +29,33 @@ export interface SecretSlot {
 export function checkedAccountKey(keys: c.DeviceKeys, accountWrap: string, known: string | undefined): { accountKey: Uint8Array; accountPub: string } {
   const accountKey = c.openSealed(keys, accountWrap);
   const accountPub = c.accountAuthKeys(accountKey).pub;
-  if (known && known !== accountPub)
-    throw new Error("the vault sent a different account key than the one this device knows, so nothing was read or written. If you did not set the vault up again yourself, someone changed it on the deployment. If you did, enroll this device again");
+  if (known && known !== accountPub) throw new AccountKeyChanged();
   return { accountKey, accountPub };
+}
+
+export class AccountKeyChanged extends Error {
+  constructor() {
+    super(
+      "the vault sent a different account key than the one this device knows, so nothing was read or written. If you did not set the vault up again yourself, someone changed it on the deployment. If you did, confirm its new recovery phrase on this device (`envtrove recover`)",
+    );
+  }
+}
+
+/**
+ * The recovery phrase proves which account key is the vault's own. This device remembers that one
+ * before anything else happens, then approves itself, or, when the vault says it is approved
+ * already, checks the key it was given.
+ */
+export async function recoverWith(phrase: string, api: Api, keys: c.DeviceKeys, deviceId: string, remember: (accountPub: string) => void): Promise<void> {
+  const me = await api.get<{ status: string; accountWrap?: string; recovery?: { wrap: string; salt: string } }>("/v1/me?recovery=1");
+  if (!me.recovery) throw new Error("the vault sent nothing to check the phrase against. If its backend is older than this envtrove, run `npx convex deploy` from an up-to-date checkout");
+  const accountKey = c.unwrapWithRecovery(phrase, me.recovery.salt, me.recovery.wrap);
+  const auth = c.accountAuthKeys(accountKey);
+  remember(auth.pub);
+  if (me.status === "active") return void checkedAccountKey(keys, me.accountWrap ?? "", auth.pub);
+  const accountWrap = c.sealTo(keys.boxPub, accountKey);
+  const authSig = c.sign(auth.sec, approvalString(deviceId, keys.signPub, keys.boxPub, accountWrap));
+  await api.post("/v1/devices/approve", { deviceId, accountWrap, authSig });
 }
 
 export class Session {
@@ -59,8 +83,8 @@ export class Session {
     const api = new Api(cfg.url, { deviceId: cfg.deviceId, signSec: keys.signSec }, opts.fetch);
     const me = await api.get<{ status: string; accountWrap?: string }>("/v1/me");
     if (me.status !== "active" || !me.accountWrap) throw new Error(`this device is ${me.status}; approve it from another device or with \`envtrove recover\``);
-    const { accountKey, accountPub } = checkedAccountKey(keys, me.accountWrap, cfg.accountPub);
-    if (!cfg.accountPub) saveConfig({ ...loadConfig(), accountPub });
+    const { accountKey, accountPub } = checkedAccountKey(keys, me.accountWrap, knownAccount(cfg.url));
+    rememberAccount(cfg.url, accountPub);
     return new Session(cfg, api, keys, accountKey);
   }
 

@@ -42,7 +42,7 @@ same engine. The command-line tool needs Node 20 or newer.
 
 ```bash
 git clone https://github.com/energon-a-secas/envtrove && cd envtrove
-npm install && npm link     # builds it and puts `envtrove` on your PATH
+npm install && npm run build && npm link     # puts `envtrove` on your PATH
 ```
 
 Finding, searching and tidying work with no vault at all:
@@ -91,7 +91,11 @@ envtrove enroll --url https://<deployment>.convex.site --name pc   # prints a co
 envtrove approve 3F9A-12BC-77D0-4E1B                               # run on an enrolled machine
 ```
 
-No other machine at hand? `envtrove enroll --url ... --recover` approves with the recovery phrase.
+Type the code from the new machine's own screen. No other machine at hand? `envtrove enroll --url
+... --recover` approves with the recovery phrase.
+
+Versions up to 0.2.0-rc.4, the desktop downloads below included, use an 8 character code that newer
+ones refuse. Update both machines before adding one, or approve the new one with the phrase.
 
 ## Commands
 
@@ -151,24 +155,24 @@ Vercel and Netlify use new values from the next deploy on.
 
 A CI job does not need a machine of its own in the vault. Give it a token that reads one
 environment of one project. The token cannot write, read another environment or project, or make
-more tokens.
+more tokens. From inside the repo:
 
 ```bash
-envtrove ci create deploy -e prod | gh secret set ENVTROVE_TOKEN   # from inside the repo
+token=$(envtrove ci create shop-deploy -e prod) && printf %s "$token" | gh secret set ENVTROVE_TOKEN
 ```
 
-The token is printed once, alone on stdout, so it can go straight into the secret store. In a
-GitHub Actions job:
+The token is printed once, alone on stdout. Its name must be free in the whole vault, machines
+included, so name the project in it. (Piping `ci create` straight into `gh` would store an empty
+secret over a good one whenever it fails.) In a GitHub Actions job:
 
 ```yaml
-env:
-  ENVTROVE: github:energon-a-secas/envtrove#<full commit id>
 steps:
   - uses: actions/checkout@v4
-  - run: npx -y "$ENVTROVE" ci mask
+  - uses: energon-a-secas/envtrove@<full commit id>   # puts `envtrove` on the PATH
+  - run: envtrove ci mask
     env:
       ENVTROVE_TOKEN: ${{ secrets.ENVTROVE_TOKEN }}
-  - run: npx -y "$ENVTROVE" run -- npm run deploy
+  - run: envtrove run -- npm run deploy
     env:
       ENVTROVE_TOKEN: ${{ secrets.ENVTROVE_TOKEN }}
 ```
@@ -179,10 +183,14 @@ steps:
 - `ci mask` hides the values in the log of every later step. Lines shorter than 8 characters are
   not hidden, and it names the variables that have one. GitHub hides only what matches exactly, so
   a value your command encodes first still shows. Keep it a step of its own: its output is the values.
-- envtrove is not on npm. Use the `github:` form with a commit you trust: a plain `npx envtrove`
-  would run whatever someone publishes under that name.
+- The action builds that commit with the dependency versions it pins, and runs no install scripts.
+  Elsewhere, check out a commit you trust, run `npm ci --ignore-scripts && npm run build` in it and
+  use `node dist/envtrove.mjs`. envtrove is not on npm: a plain `npx envtrove` would run whatever
+  someone publishes under that name.
 - `envtrove devices` lists the token with what it reads and when it was last used.
-  `envtrove revoke deploy` ends it at once. If it leaked, rotate the values too.
+  `envtrove revoke shop-deploy` ends it at once. If it leaked, rotate the values too. If the
+  database may have leaked with it, delete the project and import it again: that makes a new key,
+  and drops the history and the project's other tokens.
 - The vault's backend must be as new as this feature: run `npx convex deploy` from an up-to-date
   checkout first.
 
@@ -335,14 +343,16 @@ and the universal DMG into a draft release, writes `latest.json` for the updater
   project's history.
 - The code you compare when approving a machine covers both of its public keys, so the server
   cannot slip in a key of its own. Read it off the new machine's screen, not off a list.
-- Each device remembers which account key it opened (its public half) and stops if the vault
-  sends another one. A new machine trusts the first key it is given; with `--recover` your phrase
-  checks it.
+- Each device remembers which account key the vault had (its public half) and stops if the vault
+  sends another one, also after joining again. A machine new to the vault trusts the first key it
+  is given; with `--recover` your phrase proves it.
 - A CI token never holds the account key. Making one needs that key's signature over its name,
   project and environment, and the server refuses it on every route but the one that reads.
 - The server keeps a CI token to its environment. The token can open its whole project's key, so
-  someone with both the token and a copy of the vault's database could read that project's other
-  environments. Put what CI must never reach in a separate project.
+  someone with both the token and a copy of the vault's database can read every environment of that
+  project, and with write access to the database can forge values in it. Revoking the token and
+  rotating values does not end that, because the project keeps its key. Put what CI must never
+  reach in a separate project.
 - The inventory (`find`, `status`) holds names, paths and keyed BLAKE2b fingerprints. The
   fingerprint key comes from the account key, so the server cannot test guesses.
 - Syncs decrypt on your machine and send each value straight to the host you named (GitHub values

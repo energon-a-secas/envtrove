@@ -26,7 +26,7 @@ export function pendingByCode<D extends Keys & { status: string }>(devices: D[],
   const pending = devices.filter((d) => d.status === "pending");
   const found = pending.find((d) => isCodeOf(d, code));
   if (found) return found;
-  if (digits(code).length === 8) throw new Error("a code has 16 characters. If the other machine shows only 8, it runs an older envtrove: update it there and ask to join again");
+  if (digits(code).length === 8) throw new Error("a code has 16 characters. If the other machine shows only 8, it runs an older envtrove: update it and ask to join again, or approve it there with the recovery phrase");
   throw new Error(`no pending device matches ${code}; read the code off the new machine's own screen`);
 }
 
