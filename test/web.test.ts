@@ -152,6 +152,42 @@ describe("the dashboard", () => {
     expect(await standing(one.settings)).toBe("no-keys");
   });
 
+  it("starts from the page's own settings, whose key is for the page's own vault only", () => {
+    const page = { url: `${SECOND}/`, clerkKey: "pk_test_page" };
+    expect(loadSettings(page)).toEqual(page);
+    saveSettings({ url: SECOND });
+    expect(loadSettings(page)).toEqual({ url: SECOND, clerkKey: "pk_test_page" });
+    saveSettings({ url: SECOND, clerkKey: "pk_test_typed" });
+    expect(loadSettings(page).clerkKey).toBe("pk_test_typed");
+    saveSettings({ url: URL_ });
+    expect(loadSettings(page)).toEqual({ url: URL_ });
+    expect(loadSettings({ clerkKey: "pk_test_page" }).clerkKey).toBe("pk_test_page"); // a page without a vault of its own
+    local.set("envtrove.settings", "{not json");
+    expect(loadSettings(page)).toEqual(page);
+  });
+
+  it("asks for Clerk again after it failed to load, with the key given then", async () => {
+    const { loadClerk } = await vi.importActual<typeof import("../web/src/clerk")>("../web/src/clerk");
+    const asked: { src: string; onload(): Promise<void>; onerror(): void }[] = [];
+    vi.stubGlobal("window", { Clerk: { load: async () => {}, user: null } });
+    vi.stubGlobal("document", { createElement: () => ({ dataset: {} }), head: { appendChild: (el: (typeof asked)[number]) => asked.push(el) } });
+    await expect(loadClerk("not-a-key")).rejects.toThrow("not a Clerk publishable key");
+    const first = loadClerk(`pk_test_${btoa("one.invalid$")}`);
+    expect(loadClerk(`pk_test_${btoa("one.invalid$")}`)).toBe(first);
+    asked[0].onerror();
+    await expect(first).rejects.toThrow("could not load Clerk");
+    const second = loadClerk(`pk_test_${btoa("two.invalid$")}`);
+    void asked[1].onload();
+    expect(await second).toBe(window.Clerk);
+    expect(asked.map((x) => new URL(x.src).host)).toEqual(["one.invalid", "two.invalid"]);
+  });
+
+  it("says so when its enrollment is gone", async () => {
+    const { phrase, settings } = await browser();
+    records.clear();
+    await expect(recover(settings, phrase)).rejects.toThrow("not enrolled in the vault any more");
+  });
+
   it("says when it was revoked", async () => {
     const { mac, phrase, settings, deviceId } = await browser();
     await recover(settings, phrase);

@@ -1,7 +1,7 @@
 import { ApiError } from "../../src/core/api";
 import { ready } from "../../src/core/crypto";
 import { AccountKeyChanged, type Session } from "../../src/core/session";
-import { loadClerk } from "./clerk";
+import { clerkAsked, loadClerk } from "./clerk";
 import { h, toast } from "./dom";
 import { loadDevice, loadSettings, saveSettings, type Device, type WebSettings } from "./store";
 import { enroll, forget, recover, status, unlock } from "./vault";
@@ -29,8 +29,11 @@ let hiddenTimer: number | undefined;
 // Counts what decides the screen. A route() that is no longer the latest neither draws nor opens
 // anything, so that a late answer cannot undo a lock or a change of vault.
 let turn = 0;
+// Counts the times the person left what was on screen for good: a lock, or the way to another vault.
+let left = 0;
 function lock(reason = "Your session is paused.") {
   turn++;
+  left++;
   session = null;
   clearTimeout(idleTimer);
   clearTimeout(hiddenTimer);
@@ -40,9 +43,10 @@ function lock(reason = "Your session is paused.") {
   screen("Vault locked", h("p", {}, reason),
     h("button", { type: "button", onClick: () => {
       sessionStorage.removeItem(LOCKED);
-      screen("Opening vault…");
+      screen("Opening vault…", changeVault());
       void route();
-    } }, "Unlock vault"));
+    } }, "Unlock vault"),
+    changeVault());
 }
 
 function armIdle() {
@@ -50,17 +54,22 @@ function armIdle() {
   idleTimer = window.setTimeout(() => lock("Locked after 10 minutes idle."), IDLE_MS);
 }
 ["click", "keydown", "input", "scroll"].forEach(e => document.addEventListener(e, () => session && armIdle()));
-document.addEventListener("visibilitychange", () => {
+/** For when the page is hidden or shown, and when a vault opens, which may be in a hidden page. */
+function armHidden() {
   clearTimeout(hiddenTimer);
   if (document.hidden && session) {
     document.querySelectorAll<HTMLButtonElement>("[data-revealed]").forEach(b => b.click());
     hiddenTimer = window.setTimeout(() => lock("Locked while the tab was hidden."), 2 * 60 * 1000);
   }
-});
+}
+document.addEventListener("visibilitychange", armHidden);
 window.addEventListener("pagehide", () => { if (session) lock(); });
+
+const changeVault = () => h("button", { type: "button", class: "link", onClick: connectForm }, "Change vault");
 
 function connectForm() {
   turn++;
+  left++;
   const url = h("input", { type: "url", required: true, value: settings.url, placeholder: "https://your-deployment.convex.site", "aria-label": "Vault URL" });
   const clerk = h("input", { value: settings.clerkKey ?? "", placeholder: "pk_live_... (optional)", "aria-label": "Clerk publishable key" });
   const form = h(
@@ -72,9 +81,14 @@ function connectForm() {
       if (u.protocol !== "https:" && u.hostname !== "localhost") return toast("The vault URL must be https.", "error");
       const next = { url: u.origin, clerkKey: clerk.value.trim() || undefined };
       await loadDevice(next.url).catch(() => {}); // moves what an earlier version saved with the settings; route() says what fails
-      settings = next;
-      saveSettings(settings);
-      void route();
+      const { clerkKey } = settings;
+      saveSettings(next);
+      settings = loadSettings(defaults); // with the page's own key, when that is for this vault
+      sessionStorage.removeItem(LOCKED);
+      if (settings.clerkKey === clerkKey || !clerkAsked()) return void route();
+      turn++; // nothing more happens here
+      screen("Opening vault…");
+      location.reload();
     } },
     h("label", {}, "Vault URL", url, h("small", {}, "Use the HTTP actions URL ending in .convex.site.")),
     h("details", {}, h("summary", {}, "Sign in with Clerk (optional)"), h("label", {}, "Clerk publishable key", clerk)),
@@ -87,49 +101,57 @@ function connectForm() {
 async function route() {
   const mine = ++turn;
   let device: Device | undefined; // the one every screen below is about
+  let clerk: any = null;
   try {
     await ready();
     if (settings.url) device = await loadDevice(settings.url); // even when locked: it moves what an earlier version saved
     if (sessionStorage.getItem(LOCKED)) return lock();
     if (!settings.url) return connectForm();
-    if (settings.clerkKey) {
-      const clerk = await loadClerk(settings.clerkKey);
-      if (mine !== turn) return;
-      if (!clerk.user) {
-        return screen("Sign in", h("p", {}, "Your vault asks for your sign-in as well as this browser's device key."), h("button", { type: "button", onClick: () => clerk.openSignIn({ afterSignInUrl: location.href }) }, "Sign in"));
-      }
-      clerk.addListener?.(({ user }: any) => !user && session && lock("Signed out."));
+    if (settings.clerkKey) clerk = await loadClerk(settings.clerkKey);
+    if (mine !== turn) return;
+    if (clerk && !clerk.user) {
+      return screen("Sign in", h("p", {}, "Your vault asks for your sign-in as well as this browser's device key."), h("button", { type: "button", onClick: () => clerk.openSignIn({ afterSignInUrl: location.href }) }, "Sign in"), changeVault());
     }
+    clerk?.addListener?.(({ user }: any) => !user && session && lock("Signed out."));
     if (session) return main(currentTab());
     const st = await status(settings, device);
     if (mine !== turn) return;
     if (!device || st === "no-keys") return enrollScreen(device);
-    if (st === "revoked") return screen("This browser was revoked", enrollAgain(device));
+    if (st === "revoked") return screen("This browser was revoked", enrollAgain(device), changeVault());
     if (st === "pending") return pendingScreen(device);
     const opened = await unlock(settings);
     if (mine !== turn) return;
+    if (clerk && !clerk.user) return lock("Signed out."); // while it was opening, which the listener does not see
     session = opened;
     armIdle();
+    armHidden();
     return main(currentTab());
   } catch (e) {
     if (mine !== turn) return;
-    if (e instanceof AccountKeyChanged) return screen("This vault's account key changed", h("p", { class: "error" }, "The vault sent a different account key than the one this browser knows, so nothing was read or written. If you set the vault up again yourself, enter its new recovery phrase. If you did not, someone changed it on the deployment: enroll this browser again and approve it with the phrase you have."), phraseForm("Check it with the recovery phrase", "Check the phrase"), enrollAgain(device));
-    if (e instanceof ApiError && e.status === 401 && e.message === "bad signature") return screen("The vault does not accept this browser's keys", h("p", {}, "Its entry in the vault was made with other keys, so trying again does not help."), enrollAgain(device), h("button", { type: "button", class: "link", onClick: connectForm }, "Change vault"));
-    screen("Something went wrong", h("p", { class: "error" }, (e as Error).message), h("button", { type: "button", onClick: () => route() }, "Retry"), h("button", { type: "button", class: "link", onClick: connectForm }, "Change vault"));
+    if (clerk && !clerk.user) return lock("Signed out."); // which is why the vault refused
+    if (e instanceof AccountKeyChanged) return screen("This vault's account key changed", h("p", { class: "error" }, "The vault sent a different account key than the one this browser knows, so nothing was read or written. If you set the vault up again yourself, enter its new recovery phrase. If you did not, someone changed it on the deployment: enroll this browser again and approve it with the phrase you have."), phraseForm("Check it with the recovery phrase", "Check the phrase"), enrollAgain(device), changeVault());
+    if (e instanceof ApiError && e.status === 401 && e.message === "bad signature") return screen("The vault does not accept this browser's keys", h("p", {}, "Its entry in the vault was made with other keys, so trying again does not help."), enrollAgain(device), changeVault());
+    screen("Something went wrong", h("p", { class: "error" }, (e as Error).message), h("button", { type: "button", onClick: () => route() }, "Retry"), changeVault());
   }
 }
 
-/** A button about this browser's enrollment. Afterwards the screen shows how that stands, unless the person has moved on. */
+/**
+ * A button about this browser's enrollment. It takes one press at a time. Afterwards the screen
+ * shows how the enrollment stands, unless the person has left or the vault is open already.
+ */
 function enrollButton(label: string, act: () => Promise<void>) {
-  return h("button", { type: "button", onClick: async () => {
-    const mine = turn;
+  const button = h("button", { type: "button", onClick: async () => {
+    const mine = left;
+    button.disabled = true;
     try {
       await act();
-      if (mine === turn) void route();
+      if (mine === left && !session) void route();
     } catch (e) {
+      button.disabled = false;
       toast((e as Error).message, "error");
     }
   } }, label);
+  return button;
 }
 
 /** New device keys for this browser. What it knows about the vault's account key stays. */
@@ -141,7 +163,7 @@ function enrollScreen(device: Device | undefined) {
     "Add this browser to the vault",
     h("p", {}, "This browser gets its own key pair, kept in this browser's storage. Another device approves it, or you use the recovery phrase."),
     h("label", {}, "Name", name),
-    h("button", { type: "button", class: "link", onClick: connectForm }, "Change vault"),
+    changeVault(),
     enrollButton("Request access", () => enroll(settings, name.value.replace(/[^A-Za-z0-9_.-]/g, "-"), device)),
   );
 }
@@ -155,20 +177,16 @@ async function pendingScreen(device: Device) {
     h("p", {}, "Type the code from this screen; approve refuses any other device. Envtrove 0.2.0-rc.4 and older cannot approve it: update that machine first."),
     h("button", { type: "button", onClick: () => route() }, "I approved it"),
     phraseForm("Use the recovery phrase instead", "Approve with the phrase"),
+    changeVault(),
   );
 }
 
 function phraseForm(summary: string, action: string) {
   const phrase = h("textarea", { rows: "3", "aria-label": "Recovery phrase", autocomplete: "off", spellcheck: "false" });
-  return h("details", {}, h("summary", {}, summary), phrase, h("button", { type: "button", onClick: async () => {
-    try {
-      await recover(settings, phrase.value);
-      phrase.value = "";
-      void route();
-    } catch (e) {
-      toast((e as Error).message, "error");
-    }
-  } }, action));
+  return h("details", {}, h("summary", {}, summary), phrase, enrollButton(action, async () => {
+    await recover(settings, phrase.value);
+    phrase.value = "";
+  }));
 }
 
 const TABS = { machines: "Machines", search: "Search", projects: "Projects", devices: "Devices", audit: "Audit" } as const;

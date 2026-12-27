@@ -30,6 +30,7 @@ button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid v
 button.small { padding: 3px 9px; font-size: .85rem; background: transparent; color: var(--text); border-color: var(--line); }
 button.link { background: none; border: 0; color: var(--accent); padding: 4px 0; text-decoration: underline; }
 button.danger { border-color: var(--danger); color: var(--danger); background: transparent; }
+button:disabled { opacity: .55; cursor: default; }
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 pre { background: var(--bg); border: 1px solid var(--line); padding: 10px 12px; border-radius: 8px; overflow-x: auto; }

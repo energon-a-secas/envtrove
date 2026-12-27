@@ -14,9 +14,12 @@ export interface WebSettings {
 
 const SETTINGS = "envtrove.settings";
 
+/** `defaults` are the page's own vault and Clerk key. The key is for that vault, not for another one connected here. */
 export function loadSettings(defaults: Partial<WebSettings>): WebSettings {
   try {
-    return { url: "", ...defaults, ...JSON.parse(localStorage.getItem(SETTINGS) ?? "{}") };
+    const saved: Partial<WebSettings> = JSON.parse(localStorage.getItem(SETTINGS) ?? "{}");
+    const other = saved.url && defaults.url && new URL(saved.url).origin !== new URL(defaults.url).origin;
+    return { url: "", ...(other ? {} : defaults), ...saved };
   } catch {
     return { url: "", ...defaults };
   }

@@ -7,22 +7,50 @@ import type { Fetch } from "../src/core/api";
 import * as c from "../src/core/crypto";
 import { Session } from "../src/core/session";
 import { Tab, browser, hold, newVault, settled } from "./browser";
-import { URL_, machine } from "./helpers";
+import { BOOTSTRAP, URL_, backend, machine } from "./helpers";
 
 const SECOND = "https://second-test.convex.site";
 const FORGET = "Forget it and enroll again";
+const APPROVE = "/v1/devices/approve";
+const codeOn = (tab: Tab) => /envtrove approve ((?:[\dA-F]{4}-){3}[\dA-F]{4})/.exec(tab.text)![1];
 type Vault = Awaited<ReturnType<typeof newVault>>;
 
-const loadClerk = vi.hoisted(() => vi.fn());
-vi.mock("../web/src/clerk", () => ({ clerkToken: async () => null, loadClerk }));
 let records: Map<string, any>;
 let vaults: Map<string, Fetch>;
 let requests: string[];
-beforeEach(() => void ({ records, vaults, requests } = browser()));
+let clerks: Map<string, unknown>;
+beforeEach(() => void ({ records, vaults, requests, clerks } = browser()));
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the dashboard's screens", () => {
-  const open = (before?: Tab) => Tab.open("../web/index.html", () => import("../web/src/app"), before);
+  /** With `before`, that tab after a reload. `defaults` are the page's own settings. */
+  const open = (before?: Tab, defaults = {}) => Tab.open("../web/index.html", () => import("../web/src/app"), before, { "envtrove-defaults": JSON.stringify(defaults) });
+  /** A reload of a tab with an open vault, which locks it. */
+  const reopened = async (before: Tab) => {
+    const tab = await open(before);
+    await tab.shows("Vault locked");
+    tab.press("Unlock vault");
+    return tab;
+  };
+  /** An invented Clerk with someone signed in, whose sign-outs reach the page as Clerk tells them. */
+  const clerk = (host = "clerk.invalid") => {
+    const heard: ((now: { user: unknown }) => void)[] = [];
+    const it = {
+      key: `pk_test_${btoa(`${host}$`)}`,
+      user: { id: "owner" } as unknown,
+      load: async () => {},
+      get session() { return it.user ? { getToken: async () => `token-of-${host}` } : null; },
+      openSignIn: vi.fn(),
+      addListener: (fn: (typeof heard)[number]) => void heard.push(fn),
+      signOut: () => {
+        it.user = null;
+        heard.forEach((fn) => fn({ user: null }));
+      },
+    };
+    clerks.set(host, it);
+    return it;
+  };
+  const SIGN_IN = "Your vault asks for your sign-in";
   /** The tab shows that vault: it is open, and the inventory on screen came from there. */
   const opens = async (tab: Tab, url = URL_) => {
     await tab.shows("No machine has reported yet");
@@ -34,9 +62,10 @@ describe("the dashboard's screens", () => {
     tab.press("Lock");
     tab.press("Unlock vault");
   };
-  const connect = (tab: Tab, url: string) => {
+  const connect = (tab: Tab, url: string, clerkKey?: string) => {
     if (tab.has("Change vault")) tab.press("Change vault");
     tab.type("Vault URL", url);
+    if (clerkKey !== undefined) tab.type("Clerk publishable key", clerkKey);
     tab.press("Connect to vault →");
   };
   /** Under the name the screen offers, unless another is typed. */
@@ -46,7 +75,6 @@ describe("the dashboard's screens", () => {
     tab.press("Request access");
     await tab.shows("Waiting for approval");
   };
-  const codeOn = (tab: Tab) => /envtrove approve ([\dA-F-]+)/.exec(tab.text)![1];
   const join = async (tab: Tab, v: Vault, name?: string) => {
     await request(tab, name);
     await approve(v.mac, codeOn(tab));
@@ -288,40 +316,96 @@ describe("the dashboard's screens", () => {
     expect(tab.text).toContain("Connect to your vault");
   });
 
-  it.each(["Request access", FORGET])("stays on the vault it went to when the answer to \"%s\" is late", async (button) => {
-    const { v, tab: before } = await enrolled();
-    if (button === FORGET) asBefore((await v.devices()).find((d) => d.name === "mac")!._id); // keys that are not the entry's own
-    else records.clear();
-    const tab = await open(before);
-    await tab.shows(button === FORGET ? "does not accept this browser's keys" : "Add this browser to the vault");
-    const { asked, release } = hold(vaults, URL_, button === FORGET ? "/v1/me" : "/v1/enroll");
-    tab.press(button);
-    await asked;
-    const second = await newVault(vaults, SECOND);
-    connect(tab, SECOND);
-    await join(tab, second, "browser");
-    const seen = requests.length;
-    await release();
-    expect(requests.slice(seen)).toEqual([]);
-    await opens(tab, SECOND);
-    await opens(await open(tab), SECOND); // a reload
+  describe.each(["Request access", FORGET, "Approve with the phrase"])("while the vault is slow to answer \"%s\"", (button) => {
+    /** That button pressed, and the vault's answer still to come. */
+    const pressed = async () => {
+      const { v, tab: before } = await enrolled();
+      if (button === FORGET) asBefore((await v.devices()).find((d) => d.name === "mac")!._id); // keys that are not the entry's own
+      else records.clear();
+      const tab = await reopened(before);
+      await tab.shows(button === FORGET ? "does not accept this browser's keys" : "Add this browser to the vault");
+      if (button === "Approve with the phrase") {
+        await request(tab);
+        tab.type("Recovery phrase", v.phrase);
+      }
+      const { asked, release } = hold(vaults, URL_, { [FORGET]: "/v1/me", "Request access": "/v1/enroll" }[button] ?? APPROVE);
+      tab.press(button);
+      await asked;
+      return { tab, release };
+    };
+
+    it("leaves the person at the form for another vault", async () => {
+      const { tab, release } = await pressed();
+      tab.press("Change vault");
+      tab.type("Vault URL", SECOND);
+      await release();
+      expect(tab.text).toContain("Connect to your vault");
+      expect(tab.field("Vault URL").value).toBe(SECOND);
+    });
+
+    it("stays on the vault the person went to", async () => {
+      const { tab, release } = await pressed();
+      const second = await newVault(vaults, SECOND);
+      connect(tab, SECOND);
+      await join(tab, second, "browser");
+      const seen = requests.length;
+      await release();
+      expect(requests.slice(seen)).toEqual([]);
+      await opens(tab, SECOND);
+      await opens(await reopened(tab), SECOND);
+    });
   });
 
-  it("stays on the vault it went to when the sign-in of the one before is late", async () => {
-    await newVault(vaults, URL_);
-    const second = await newVault(vaults, SECOND);
-    let signIn = (_: unknown) => {};
-    loadClerk.mockReturnValueOnce(new Promise((ready) => (signIn = ready)));
+  it("opens by itself once the phrase is in, also when the person asked how it stands meanwhile", async () => {
+    const v = await newVault(vaults, URL_);
     const tab = await open();
-    tab.type("Clerk publishable key", "pk_test_invented");
     connect(tab, URL_);
-    await vi.waitFor(() => expect(loadClerk).toHaveBeenCalled());
-    tab.type("Clerk publishable key", "");
-    connect(tab, SECOND);
-    await join(tab, second, "browser");
-    signIn({ user: null });
+    await request(tab);
+    const { asked, release } = hold(vaults, URL_, APPROVE);
+    tab.type("Recovery phrase", v.phrase);
+    tab.press("Approve with the phrase");
+    await asked;
+    tab.press("I approved it");
     await settled();
-    await opens(tab, SECOND);
+    expect(tab.text).toContain("Waiting for approval");
+    await release();
+    await opens(tab);
+  });
+
+  it("leaves the open vault as it is when the phrase is answered after that", async () => {
+    const v = await newVault(vaults, URL_);
+    const tab = await open();
+    connect(tab, URL_);
+    await request(tab);
+    const { asked, release } = hold(vaults, URL_, APPROVE, 1, "answer");
+    tab.type("Recovery phrase", v.phrase);
+    tab.press("Approve with the phrase");
+    await asked;
+    tab.press("I approved it");
+    await opens(tab);
+    tab.go("search");
+    await tab.shows("Names only.");
+    const field = tab.body.querySelector("input")!;
+    field.value = "TOKEN";
+    await release();
+    expect(tab.body.querySelector("input")).toBe(field);
+  });
+
+  it("stays locked when the phrase is answered after that, also where the browser keeps nothing", async () => {
+    const v = await newVault(vaults, URL_);
+    const tab = await open();
+    connect(tab, URL_);
+    await request(tab);
+    const { asked, release } = hold(vaults, URL_, APPROVE, 1, "answer");
+    tab.type("Recovery phrase", v.phrase);
+    tab.press("Approve with the phrase");
+    await asked;
+    tab.press("I approved it");
+    await opens(tab);
+    vi.spyOn(sessionStorage, "setItem").mockImplementation(() => { throw new Error("not allowed"); });
+    tab.press("Lock");
+    await release();
+    expect(tab.text).toContain("Vault locked");
   });
 
   it("says why the browser could not be added, whether the vault or the storage refused", async () => {
@@ -343,12 +427,314 @@ describe("the dashboard's screens", () => {
     expect(await entries(v)).toEqual(["browser-test pending", "again active"]);
   });
 
+  it("asks once, however often the button is pressed", async () => {
+    const v = await newVault(vaults, URL_);
+    const tab = await open();
+    connect(tab, URL_);
+    await tab.shows("Add this browser to the vault");
+    const { asked, release } = hold(vaults, URL_, "/v1/enroll");
+    tab.press("Request access");
+    await asked;
+    expect(() => tab.press("Request access")).toThrow("no button");
+    await release(false);
+    tab.press("Request access"); // the first try failed, so it is there again
+    await tab.shows("Waiting for approval");
+    expect(await entries(v)).toEqual(["browser-test pending"]);
+    tab.type("Recovery phrase", v.phrase);
+    tab.press("Approve with the phrase");
+    expect(() => tab.press("Approve with the phrase")).toThrow("no button");
+    await opens(tab);
+    expect(tab.messages.join()).not.toContain("no pending device");
+  });
+
+  it("joins with a name the vault takes, and keeps no phrase in the field", async () => {
+    const v = await newVault(vaults, URL_);
+    const tab = await open();
+    connect(tab, URL_);
+    await request(tab, "Ana's laptop");
+    expect(await entries(v)).toEqual(["Ana-s-laptop pending"]);
+    const field = tab.field("Recovery phrase");
+    tab.type("Recovery phrase", v.phrase);
+    tab.press("Approve with the phrase");
+    await opens(tab);
+    expect(field.value).toBe("");
+  });
+
+  it("takes the address of a vault, and says what is wrong with any other", async () => {
+    await newVault(vaults, URL_);
+    const tab = await open();
+    connect(tab, "envtrove-test");
+    connect(tab, "http://envtrove-test.convex.site");
+    expect(tab.messages).toEqual(["Enter a valid vault URL.", "The vault URL must be https."]);
+    expect(requests).toEqual([]);
+    connect(tab, `${URL_}/v1/me?x=1`);
+    await tab.shows("Add this browser to the vault");
+    expect(JSON.parse(localStorage.getItem("envtrove.settings")!)).toEqual({ url: URL_ });
+  });
+
+  it.each(["locked", "pending", "revoked", "key-changed", "sign-in"])("leaves for another vault from the screen of a %s one", async (standing) => {
+    const { v, tab } = await enrolled();
+    if (standing === "pending") records.clear();
+    if (standing === "revoked") await revokeBrowser(v);
+    if (standing === "key-changed") await v.plant(c.generateKey());
+    if (standing === "sign-in") {
+      const it = clerk();
+      it.user = null;
+      localStorage.setItem("envtrove.settings", JSON.stringify({ url: URL_, clerkKey: it.key }));
+    }
+    let from = standing === "locked" ? tab : await open();
+    if (standing === "locked") from.press("Lock");
+    if (standing === "pending") await request(from);
+    await from.shows({ locked: "Vault locked", pending: "Waiting for approval", revoked: "was revoked", "key-changed": "account key changed", "sign-in": SIGN_IN }[standing]!);
+    const second = await newVault(vaults, SECOND);
+    from.press("Change vault");
+    connect(from, SECOND, "");
+    await settled();
+    expect(from.reloads).toBe(standing === "sign-in" ? 1 : 0); // to be rid of Clerk
+    if (from.reloads) from = await open(from);
+    await join(from, second, "browser");
+    await opens(await reopened(from), SECOND);
+  });
+
+  describe("locks itself", () => {
+    const MINUTE = 60_000;
+    it("ten minutes after the last sign of the person", async () => {
+      const { tab } = await enrolled();
+      tab.pass(10 * MINUTE); // no sign at all since it opened
+      expect(tab.text).toContain("Locked after 10 minutes idle.");
+      tab.press("Unlock vault");
+      await opens(tab);
+      for (const sign of ["click", "keydown", "input", "scroll"]) {
+        tab.pass(9.9 * MINUTE);
+        expect(tab.has("Lock")).toBe(true);
+        tab.does(sign);
+      }
+      tab.pass(10 * MINUTE);
+      expect(tab.text).toContain("Locked after 10 minutes idle.");
+      expect(tab.has("Lock")).toBe(false);
+      await (await open(tab)).shows("Vault locked"); // a reload does not open it
+    });
+
+    it("when the page is hidden for two minutes, and masks values at once", async () => {
+      const { v, tab } = await enrolled();
+      const { project } = await v.mac.ensureProject("shop", "api");
+      await v.mac.write(project, "dev", new Map([["TOKEN", "invented-value"]]));
+      tab.go("projects");
+      await tab.shows("shop/api");
+      tab.press("shop/api");
+      await tab.shows("TOKEN");
+      const reveal = () => {
+        tab.press("Reveal");
+        expect(tab.text).toContain("invented-value");
+      };
+      reveal();
+      tab.pass(30_000);
+      expect(tab.text).not.toContain("invented-value");
+      reveal();
+      tab.hide(true);
+      expect(tab.text).not.toContain("invented-value");
+      tab.pass(1.9 * MINUTE);
+      tab.hide(false);
+      tab.pass(1.9 * MINUTE);
+      expect(tab.has("Lock")).toBe(true);
+      tab.hide(true);
+      tab.pass(2 * MINUTE);
+      expect(tab.text).toContain("Locked while the tab was hidden.");
+    });
+
+    it("when it opens in a page that was hidden meanwhile", async () => {
+      const { tab } = await enrolled();
+      tab.press("Lock");
+      const { asked, release } = hold(vaults, URL_, "/v1/me", 2);
+      tab.press("Unlock vault");
+      await asked;
+      tab.hide(true);
+      await release();
+      await opens(tab);
+      tab.pass(2 * MINUTE);
+      expect(tab.text).toContain("Locked while the tab was hidden.");
+    });
+
+    it("with what was open in a dialog, as going to another section does", async () => {
+      const { v, tab } = await enrolled();
+      const { project } = await v.mac.ensureProject("shop", "api");
+      await v.mac.write(project, "dev", new Map([["TOKEN", "invented-value"]]));
+      for (const away of [() => tab.go("devices"), () => tab.pass(10 * MINUTE)]) {
+        tab.go("projects");
+        await tab.shows("shop/api");
+        tab.press("shop/api");
+        await tab.shows("TOKEN");
+        tab.press("Edit");
+        await vi.waitFor(() => expect(tab.dialog).toBeDefined());
+        away();
+        expect(tab.dialog).toBeUndefined();
+      }
+      expect(tab.text).toContain("Vault locked");
+    });
+
+    it("when the person leaves the page", async () => {
+      const { tab } = await enrolled();
+      tab.leave();
+      expect(tab.text).toContain("Vault locked");
+      await (await open(tab)).shows("Vault locked");
+    });
+  });
+
+  it("shows what failed on a page of the vault, and tries again", async () => {
+    const { v, tab } = await enrolled();
+    vaults.delete(URL_);
+    tab.go("devices");
+    await tab.shows("cannot reach");
+    vaults.set(URL_, v.fetch);
+    tab.press("Retry");
+    await tab.shows("browser (this browser)");
+  });
+
+  describe("with Clerk", () => {
+    /** This browser enrolled in a vault that asks for the sign-in, with that tab open. */
+    const signedIn = async () => {
+      const it = clerk();
+      const v = await newVault(vaults, URL_);
+      const tokens = new Set<string | undefined>();
+      vaults.set(URL_, async (u, init) => {
+        const token = (init as any).headers.authorization;
+        tokens.add(token);
+        return token ? v.fetch(u, init) : Response.json({ error: "sign in with the vault owner's account" }, { status: 401 });
+      });
+      const tab = await open();
+      connect(tab, URL_, it.key);
+      await join(tab, v, "browser");
+      return { it, v, tab, tokens };
+    };
+
+    it("asks for the sign-in first, and sends it with every request", async () => {
+      const { it, tokens } = await signedIn();
+      expect([...tokens]).toEqual(["Bearer token-of-clerk.invalid"]);
+      it.user = null;
+      const seen = requests.length;
+      const tab = await open();
+      await tab.shows(SIGN_IN);
+      tab.press("Sign in");
+      expect(it.openSignIn).toHaveBeenCalled();
+      expect(requests).toHaveLength(seen);
+    });
+
+    it.each(["is open", "starts to open", "is about to open"])("locks on a sign-out while the vault %s", async (when) => {
+      const { it, tab } = await signedIn();
+      if (when === "is open") it.signOut();
+      else {
+        tab.press("Lock");
+        const { asked, release } = hold(vaults, URL_, "/v1/me", when === "starts to open" ? 1 : 2);
+        tab.press("Unlock vault");
+        await asked;
+        it.signOut();
+        await release();
+      }
+      await tab.shows("Signed out.");
+      expect(tab.has("Lock")).toBe(false);
+      tab.press("Unlock vault");
+      await tab.shows(SIGN_IN);
+    });
+
+    it("does not ask for the sign-in once the person has left for another vault", async () => {
+      const { it, tab: before } = await signedIn();
+      let ready = () => {};
+      it.load = () => new Promise<void>((go) => (ready = go));
+      it.user = null;
+      const tab = await reopened(before);
+      await settled();
+      expect(tab.text).toContain("Opening vault");
+      tab.press("Change vault");
+      ready();
+      await settled();
+      expect(tab.text).toContain("Connect to your vault");
+    });
+
+    it("tries again with the same key, and loads the page again for another", async () => {
+      await newVault(vaults, URL_);
+      const tab = await open();
+      connect(tab, URL_, "not-a-key");
+      await tab.shows("not a Clerk publishable key");
+      const one = clerk("one.invalid");
+      const two = clerk("two.invalid");
+      one.user = two.user = null;
+      clerks.delete("one.invalid");
+      connect(tab, URL_, one.key);
+      await tab.shows("could not load Clerk");
+      clerks.set("one.invalid", one);
+      tab.press("Retry");
+      await tab.shows(SIGN_IN);
+      connect(tab, URL_, one.key);
+      await tab.shows(SIGN_IN);
+      expect(tab.reloads).toBe(0);
+      connect(tab, URL_, two.key);
+      await settled();
+      expect(tab.reloads).toBe(1);
+      const again = await open(tab);
+      await again.shows(SIGN_IN);
+      again.press("Sign in");
+      expect([one, two].map((it) => it.openSignIn.mock.calls.length)).toEqual([0, 1]);
+    });
+
+    it("takes the page's own key for the page's own vault, and not for another", async () => {
+      await newVault(vaults, URL_);
+      const second = await newVault(vaults, SECOND);
+      const it = clerk();
+      it.user = null;
+      const page = { url: URL_, clerkKey: it.key };
+      let tab = await open(undefined, page);
+      await tab.shows(SIGN_IN);
+      tab.press("Change vault");
+      expect(tab.field("Vault URL").value).toBe(URL_);
+      expect(tab.field("Clerk publishable key").value).toBe(it.key);
+      connect(tab, SECOND, "");
+      await settled();
+      expect(tab.reloads).toBe(1);
+      tab = await open(tab, page);
+      await join(tab, second, "browser");
+      tab = await open(undefined, page);
+      await opens(tab, SECOND);
+      tab.press("Lock");
+      connect(tab, URL_); // with the key left empty
+      await tab.shows(SIGN_IN);
+    });
+
+    it("asks no more of any vault once the page is to be loaded again", async () => {
+      const { it, tab } = await signedIn();
+      await newVault(vaults, SECOND);
+      tab.press("Lock");
+      tab.press("Change vault");
+      const { asked, release } = hold(vaults, URL_, "/v1/me");
+      connect(tab, URL_);
+      await asked;
+      connect(tab, SECOND, "");
+      await settled();
+      expect(tab.reloads).toBe(1);
+      const seen = requests.length;
+      it.signOut();
+      await release();
+      expect(requests).toHaveLength(seen);
+      expect(tab.text).toBe("Opening vault…");
+      await (await open(tab)).shows("Add this browser to the vault");
+    });
+
+    it("takes the key that the page got after this browser had joined", async () => {
+      await enrolled();
+      const it = clerk();
+      it.user = null;
+      await (await open(undefined, { url: URL_, clerkKey: it.key })).shows(SIGN_IN);
+    });
+  });
+
   it("does not take every refusal for wrong keys", async () => {
     const { v, tab } = await enrolled();
-    vaults.set(URL_, async () => Response.json({ error: "stale or missing timestamp; check the clock" }, { status: 401 }));
-    lockAndUnlock(tab);
-    await tab.shows("check the clock");
-    expect(tab.has(FORGET)).toBe(false);
+    tab.press("Lock");
+    for (const [status, error, press] of [[401, "stale or missing timestamp; check the clock", "Unlock vault"], [403, "device not approved yet", "Retry"]] as const) {
+      vaults.set(URL_, async () => Response.json({ error }, { status }));
+      tab.press(press);
+      await tab.shows(error);
+      expect(tab.has(FORGET)).toBe(false);
+    }
     vaults.set(URL_, v.fetch);
     tab.press("Retry");
     await opens(tab);
@@ -379,7 +765,7 @@ describe("the dashboard's screens", () => {
     const anew = await newVault(vaults, URL_);
     lockAndUnlock(tab);
     await request(tab);
-    await approve(anew.mac, /envtrove approve ([\dA-F-]+)/.exec(tab.text)![1]);
+    await approve(anew.mac, codeOn(tab));
     tab.press("I approved it");
     await tab.shows("This vault's account key changed");
     tab.type("Recovery phrase", anew.phrase);
@@ -473,18 +859,24 @@ describe("the desktop app's screens", () => {
     pc.use();
     const { code } = await enrollRequest({ url: URL_, name: "pc", fetch: v.fetch });
     await approve(v.mac, code);
+    const it = await start();
+    await it.tab.shows("Connected");
+    await it.tab.shows("The vault is empty.");
+    return { v, pc, ...it };
+  }
+  /** The app as it opens on the machine in use. `refusal` is what the keychain says, until `refuse()`. */
+  async function start(refusal?: string) {
     let held: { op: string; go: () => void }[] = [];
     const slow = new Set<string>(); // operations that are carried out, but whose answer waits for release()
     vi.stubGlobal("invoke", async (cmd: string, args: any) => {
       if (cmd === "app_info") return { version: "0.2.0", settings: {} };
+      if (refusal && args.op === "state") throw { message: refusal, code: "failed" };
       const r = await handle(args, { fetch });
       if (slow.has(args.op)) await new Promise<void>((go) => held.push({ op: args.op, go }));
       if (r.ok) return r.data;
       throw { message: r.error, code: r.code };
     });
     const tab = await Tab.open("../desktop/index.html", load);
-    await tab.shows("Connected");
-    await tab.shows("The vault is empty.");
     /** Lets the answers through that wait now: all of them, or those to these operations. */
     const release = async (...ops: string[]) => {
       const now = held.filter((x) => !ops.length || ops.includes(x.op));
@@ -493,8 +885,15 @@ describe("the desktop app's screens", () => {
       await settled();
     };
     const waiting = (n: number) => vi.waitFor(() => expect(held).toHaveLength(n));
-    return { v, tab, slow, waiting, release };
+    const refuse = (what?: string) => void (refusal = what);
+    return { tab, slow, waiting, release, refuse };
   }
+
+  /** The machine list, with both its answers in. */
+  const listed = async (tab: Tab) => {
+    await tab.shows("(this one)");
+    await tab.shows("No machine has reported yet");
+  };
 
   const settle = async (tab: Tab, v: Vault) => {
     await v.plant(v.mac.accountKey);
@@ -503,6 +902,115 @@ describe("the desktop app's screens", () => {
     await tab.shows("The vault is empty.");
     expect(tab.text).toContain("Connected");
   };
+
+  describe("on a machine that is new to the vault", () => {
+    it("sets up a vault, and lets go of the phrase only once it is saved", async () => {
+      const { fetch, t } = backend();
+      vaults.set(URL_, fetch);
+      machine("screens-first").use();
+      const { tab } = await start();
+      await tab.shows("Not connected");
+      tab.press("Vault");
+      tab.type("Vault URL", URL_);
+      tab.type("Bootstrap token", "a-wrong-one");
+      tab.type("Name for this machine", "first");
+      tab.press("Create the vault");
+      await tab.shows("bad bootstrap token");
+      tab.type("Bootstrap token", BOOTSTRAP);
+      tab.press("Create the vault");
+      await tab.shows("Save your recovery phrase");
+      const [phrase] = /(\w+ ){23}\w+/.exec(tab.dialog!.querySelector(".phrase")!.textContent)!;
+      expect(() => tab.press("Done")).toThrow("no button");
+      tab.dialog!.close(); // what a web view does on a second Esc
+      expect(tab.dialog?.textContent).toContain(phrase);
+      const kept = tab.dialog!;
+      tab.tick("I saved it somewhere safe");
+      tab.press("Done");
+      await tab.shows("The vault is empty.");
+      expect(kept.textContent + tab.text).not.toContain(phrase);
+      expect(tab.text).toContain("Connected");
+      expect((await t.run((ctx) => ctx.db.query("devices").collect())).map((d) => `${d.name} ${d.status}`)).toEqual(["first active"]);
+    });
+
+    it.each(["code", "phrase"])("joins with the %s, and again after it was revoked", async (how) => {
+      const v = await newVault(vaults, URL_);
+      machine("screens-new").use();
+      const { tab } = await start();
+      await tab.shows("Not connected");
+      expect(tab.text).toContain("File discovery"); // where the app opens
+      expect(tab.text).not.toContain("Share inventory with the vault");
+      tab.press("Vault");
+      const JOIN = "Join an existing vault";
+      tab.type("Vault URL", URL_, JOIN); // offered again after the revoke
+      for (const name of ["pc", "pc-again"]) {
+        tab.type("Name for this machine", name, JOIN);
+        tab.press("Ask to join");
+        await tab.shows("Waiting for approval");
+        if (how === "code") {
+          await approve(v.mac, codeOn(tab));
+          tab.press("Check again");
+        } else {
+          const field = tab.field("Recovery phrase");
+          field.value = ` ${v.phrase}\n`;
+          tab.press("Approve with the phrase");
+          await vi.waitFor(() => expect(field.value).toBe(""));
+        }
+        await tab.shows("The vault is empty.");
+        const me = (await v.devices()).find((d) => d.name === name)!;
+        expect(me.status).toBe("active");
+        tab.press("Files");
+        expect(tab.text).toContain("Share inventory with the vault");
+        if (name === "pc-again") break;
+        tab.press("Vault");
+        await tab.shows("The vault is empty.");
+        await revoke(v.mac, me._id);
+        tab.press("Refresh connection");
+        await tab.shows("This machine was revoked from the vault.");
+      }
+    });
+  });
+
+  it("approves another machine by its code, and says what is wrong with a code", async () => {
+    const { v, tab, pc } = await app();
+    machine("screens-other").use();
+    const { code } = await enrollRequest({ url: URL_, name: "other", fetch: v.fetch });
+    pc.use();
+    tab.press("Machines");
+    await listed(tab);
+    tab.type("Approval code", "0000-0000-0000-0000");
+    tab.press("Approve");
+    await tab.shows("no pending");
+    tab.type("Approval code", code);
+    tab.press("Approve");
+    await vi.waitFor(() => expect(tab.messages).toEqual(["Approved other."]));
+    expect((await v.devices()).map((d) => `${d.name} ${d.status}`)).toEqual(["mac active", "pc active", "other active"]);
+  });
+
+  it("says that the vault or the keychain is out of reach when it starts, and offers no setup when the keychain refused", async () => {
+    const { v } = await app();
+    vaults.delete(URL_);
+    const { tab } = await start();
+    await tab.shows("Cannot reach the vault");
+    expect(tab.text).toContain("Offline");
+    vaults.set(URL_, v.fetch);
+    tab.press("Try again");
+    await tab.shows("The vault is empty.");
+    const { tab: locked, refuse } = await start("the keychain said no");
+    await locked.shows("Cannot check this machine");
+    await locked.shows("the keychain said no");
+    for (const word of ["Set up a new vault", "Join an existing vault"]) expect(locked.text).not.toContain(word);
+    refuse();
+    locked.press("Try again");
+    await locked.shows("The vault is empty.");
+  });
+
+  it("turns to a tab by its shortcut", async () => {
+    const { tab } = await app();
+    tab.key("4");
+    expect(tab.text).toContain("The vault is empty.");
+    tab.key("4", { ctrlKey: true });
+    await listed(tab);
+  });
 
   it("moves to the recovery screen when an operation finds that the account key changed", async () => {
     const { v, tab } = await app();
@@ -542,12 +1050,6 @@ describe("the desktop app's screens", () => {
     await tab.shows("Cannot reach the vault");
     expect(tab.text).toContain("Connected");
   });
-
-  /** The machine list, with both its answers in. */
-  const listed = async (tab: Tab) => {
-    await tab.shows("(this one)");
-    await tab.shows("No machine has reported yet");
-  };
 
   it.each(["machines", "state"])("does not warn again for an answer (%s) that was on its way when the phrase settled it", async (op) => {
     const { v, tab, slow, waiting, release } = await app();
@@ -687,10 +1189,45 @@ describe("the desktop app's screens", () => {
   });
 });
 
-it("stacks messages, and shows the same one once", async () => {
-  const tab = await Tab.open("../web/index.html", async () => {
-    const { toast } = await import("../web/src/dom");
-    for (const text of ["one", "two", "one"]) toast(text);
+describe("messages", () => {
+  const page = (show: () => Promise<void>) => Tab.open("../web/index.html", show);
+
+  it("stack, and the same one shows once", async () => {
+    const tab = await page(async () => {
+      const { toast } = await import("../web/src/dom");
+      for (const text of ["one", "two", "one"]) toast(text);
+    });
+    expect(tab.messages).toEqual(["two", "one"]);
   });
-  expect(tab.messages).toEqual(["two", "one"]);
+
+  it("are read out, errors at once", async () => {
+    const tab = await page(async () => {
+      const { h, toast } = await import("../web/src/dom");
+      toast("Saved.");
+      toast("It failed.", "error");
+      document.body.append(h("input", { required: true, disabled: false, title: undefined }));
+    });
+    const said = tab.body.all().filter((el) => el.attrs.has("role"));
+    expect(said.map((el) => `${el.textContent} ${el.attrs.get("role")}`)).toEqual(["Saved. status", "It failed. alert"]);
+    expect([...tab.body.querySelector("input")!.attrs]).toEqual([["required", ""]]);
+  });
+
+  it("leave after a while, errors later", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const tab = await page(async () => {
+        const { toast } = await import("../web/src/dom");
+        toast("Saved.");
+        toast("It failed.", "error");
+      });
+      vi.advanceTimersByTime(3000);
+      expect(tab.messages).toEqual(["Saved.", "It failed."]);
+      vi.advanceTimersByTime(3000);
+      expect(tab.messages).toEqual(["It failed."]);
+      vi.advanceTimersByTime(3000);
+      expect(tab.messages).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
