@@ -157,6 +157,35 @@ describe("vault end to end", () => {
     await expect(res).rejects.toMatchObject({ status: 403 });
   });
 
+  it("refuses an account key that someone put in its place on the deployment", async () => {
+    const { t, fetch, mac, phrase, s } = await firstMachine();
+    // Sealing a key to a device takes only its public half, which the tables hold.
+    const planted = c.generateKey();
+    const swap = () =>
+      t.run(async (ctx) => {
+        for (const d of await ctx.db.query("devices").collect()) if (d.status === "active") await ctx.db.patch(d._id, { accountWrap: c.sealTo(d.boxPub, planted) });
+      });
+    const pc = machine("pc");
+    pc.use();
+    const req = await enrollRequest({ url: URL_, name: "pc", fetch });
+    mac.use();
+    await approve(await Session.open({ fetch }), req.code);
+    pc.use();
+    expect(loadConfig().accountPub).toBeUndefined();
+    await Session.open({ fetch }); // the first key an approved machine opens is the one it keeps
+    const late = machine("late");
+    late.use();
+    await enrollRequest({ url: URL_, name: "late", fetch });
+    await recoverSelf(phrase, { fetch }); // the phrase itself vouches for the key
+
+    await swap();
+    for (const m of [mac, pc, late]) {
+      m.use();
+      expect(loadConfig().accountPub).toBe(c.accountAuthKeys(s.accountKey).pub);
+      await expect(Session.open({ fetch })).rejects.toThrow(/different account key/);
+    }
+  });
+
   it("recovers a new machine with the phrase, and refuses a wrong phrase", async () => {
     const { fetch, phrase } = await firstMachine();
     const pc = machine("pc");

@@ -41,7 +41,7 @@ export async function setup(opts: { url: string; name?: string; bootstrapToken?:
   });
   await keyStore().save(keyAccount(url), keys);
   const cfg = loadConfig();
-  saveConfig({ ...cfg, url, deviceId, deviceName: name });
+  saveConfig({ ...cfg, url, deviceId, deviceName: name, accountPub: c.accountAuthKeys(accountKey).pub });
   return { deviceId, phrase, name };
 }
 
@@ -57,7 +57,7 @@ export async function enrollRequest(opts: { url: string; name?: string; fetch?: 
     boxPub: keys.boxPub,
   });
   await keyStore().save(keyAccount(url), keys);
-  saveConfig({ ...loadConfig(), url, deviceId, deviceName: name });
+  saveConfig({ ...loadConfig(), url, deviceId, deviceName: name, accountPub: undefined });
   return { deviceId, code: deviceCode(keys.signPub), keys, url };
 }
 
@@ -73,8 +73,10 @@ export async function recoverSelf(phrase: string, opts: { fetch?: Fetch } = {}) 
   if (!me.recovery) throw new Error("the vault has no recovery wrap");
   const accountKey = c.unwrapWithRecovery(phrase, me.recovery.salt, me.recovery.wrap);
   const accountWrap = c.sealTo(keys.boxPub, accountKey);
-  const authSig = c.sign(c.accountAuthKeys(accountKey).sec, approvalString(cfg.deviceId, keys.signPub, keys.boxPub, accountWrap));
+  const auth = c.accountAuthKeys(accountKey);
+  const authSig = c.sign(auth.sec, approvalString(cfg.deviceId, keys.signPub, keys.boxPub, accountWrap));
   await api.post("/v1/devices/approve", { deviceId: cfg.deviceId, accountWrap, authSig });
+  saveConfig({ ...loadConfig(), accountPub: auth.pub });
 }
 
 type DeviceRow = { id: string; name: string; status: string; signPub: string; boxPub: string; createdAt: number; lastSeenAt: number | null };

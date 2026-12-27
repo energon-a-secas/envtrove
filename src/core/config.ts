@@ -13,6 +13,7 @@ export interface Config {
   url?: string; // the Convex deployment's HTTP actions URL, https://<name>.convex.site
   deviceId?: string;
   deviceName?: string;
+  accountPub?: string; // the vault's account key, by its public half; see checkedAccountKey in session.ts
   defaultEnv: string;
   root: Root[];
 }
@@ -27,6 +28,7 @@ export function loadConfig(): Config {
     url: raw.url,
     deviceId: raw.deviceId,
     deviceName: raw.deviceName,
+    accountPub: raw.accountPub,
     defaultEnv: raw.defaultEnv ?? "dev",
     root: Array.isArray(raw.root) ? raw.root.map((r: any) => ({ name: String(r.name), path: String(r.path), workspace: r.workspace })) : [],
   };
@@ -38,6 +40,7 @@ export function saveConfig(cfg: Config): void {
   if (cfg.url) clean.url = cfg.url;
   if (cfg.deviceId) clean.deviceId = cfg.deviceId;
   if (cfg.deviceName) clean.deviceName = cfg.deviceName;
+  if (cfg.accountPub) clean.accountPub = cfg.accountPub;
   clean.root = cfg.root.map((r) => (r.workspace ? r : { name: r.name, path: r.path }));
   fs.writeFileSync(configFile(), "# envtrove machine config. No secrets here; keys live in the OS keychain.\n" + stringify(clean) + "\n");
 }

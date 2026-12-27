@@ -8,6 +8,7 @@ export interface WebSettings {
   clerkKey?: string;
   deviceId?: string;
   deviceName?: string;
+  accountPub?: string; // see checkedAccountKey in src/core/session.ts
 }
 
 const SETTINGS = "envtrove.settings";

@@ -2,7 +2,7 @@
 // the server's sealed copy. Nothing here writes plaintext to disk.
 import { Api, q, type Fetch } from "./api.js";
 import { deleteProjectString } from "../../convex/lib/protocol.js";
-import { loadConfig, type Config } from "./config.js";
+import { loadConfig, saveConfig, type Config } from "./config.js";
 import * as c from "./crypto.js";
 import { keyAccount, keyStore } from "./keystore.js";
 
@@ -18,6 +18,19 @@ export interface SecretSlot {
   version: number;
   value: string | null; // null = deleted
   createdAt: number;
+}
+
+/**
+ * Opens the account key the vault holds for this device, and checks that it is the one the device
+ * already knew. Sealing needs only the device's public key, so whoever can edit the deployment
+ * could put a key of their own there, and everything written afterwards would be readable to them.
+ */
+export function checkedAccountKey(keys: c.DeviceKeys, accountWrap: string, known: string | undefined): { accountKey: Uint8Array; accountPub: string } {
+  const accountKey = c.openSealed(keys, accountWrap);
+  const accountPub = c.accountAuthKeys(accountKey).pub;
+  if (known && known !== accountPub)
+    throw new Error("the vault sent a different account key than the one this device knows, so nothing was read or written. If you did not set the vault up again yourself, someone changed it on the deployment. If you did, enroll this device again");
+  return { accountKey, accountPub };
 }
 
 export class Session {
@@ -40,7 +53,9 @@ export class Session {
     const api = new Api(cfg.url, { deviceId: cfg.deviceId, signSec: keys.signSec }, opts.fetch);
     const me = await api.get<{ status: string; accountWrap?: string }>("/v1/me");
     if (me.status !== "active" || !me.accountWrap) throw new Error(`this device is ${me.status}; approve it from another device or with \`envtrove recover\``);
-    return new Session(cfg, api, keys, c.openSealed(keys, me.accountWrap));
+    const { accountKey, accountPub } = checkedAccountKey(keys, me.accountWrap, cfg.accountPub);
+    if (!cfg.accountPub) saveConfig({ ...loadConfig(), accountPub });
+    return new Session(cfg, api, keys, accountKey);
   }
 
   get fingerprintKey() {

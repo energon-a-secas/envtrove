@@ -3,7 +3,7 @@
 import { Api } from "../../src/core/api";
 import * as c from "../../src/core/crypto";
 import { approvalString } from "../../convex/lib/protocol";
-import { Session } from "../../src/core/session";
+import { Session, checkedAccountKey } from "../../src/core/session";
 import { clerkToken } from "./clerk";
 import { loadKeys, saveKeys, saveSettings, type WebSettings } from "./store";
 
@@ -33,6 +33,7 @@ export async function enroll(settings: WebSettings, name: string): Promise<strin
   await saveKeys(settings.url, keys);
   settings.deviceId = deviceId;
   settings.deviceName = name;
+  settings.accountPub = undefined;
   saveSettings(settings);
   const { deviceCode } = await import("./code");
   return deviceCode(keys.signPub);
@@ -46,8 +47,11 @@ export async function recover(settings: WebSettings, phrase: string) {
   if (!me.recovery) throw new Error("this browser is already approved");
   const accountKey = c.unwrapWithRecovery(phrase, me.recovery.salt, me.recovery.wrap);
   const accountWrap = c.sealTo(keys.boxPub, accountKey);
-  const authSig = c.sign(c.accountAuthKeys(accountKey).sec, approvalString(settings.deviceId!, keys.signPub, keys.boxPub, accountWrap));
+  const auth = c.accountAuthKeys(accountKey);
+  const authSig = c.sign(auth.sec, approvalString(settings.deviceId!, keys.signPub, keys.boxPub, accountWrap));
   await a.post("/v1/devices/approve", { deviceId: settings.deviceId, accountWrap, authSig });
+  settings.accountPub = auth.pub;
+  saveSettings(settings);
 }
 
 /** Unlocks: the account key is unwrapped into memory, never stored. */
@@ -58,5 +62,7 @@ export async function unlock(settings: WebSettings): Promise<Session> {
   const me = await a.get<{ accountWrap?: string }>("/v1/me");
   if (!me.accountWrap) throw new Error("this browser is not approved yet");
   const cfg = { url: settings.url, deviceId: settings.deviceId, deviceName: settings.deviceName, defaultEnv: "dev", root: [] };
-  return new Session(cfg, a, keys, c.openSealed(keys, me.accountWrap));
+  const { accountKey, accountPub } = checkedAccountKey(keys, me.accountWrap, settings.accountPub);
+  if (!settings.accountPub) saveSettings(Object.assign(settings, { accountPub }));
+  return new Session(cfg, a, keys, accountKey);
 }
