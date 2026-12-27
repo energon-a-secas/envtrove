@@ -9,7 +9,7 @@ import { cloudflareAccount, cloudflareTarget } from "../sync/cloudflare.js";
 import { convexTarget, parseDeployKey } from "../sync/convex.js";
 import { githubTarget } from "../sync/github.js";
 import { netlifyTarget, NETLIFY_CONTEXTS } from "../sync/netlify.js";
-import type { Fetch, SyncPlan, SyncTarget } from "../sync/types.js";
+import type { Fetch, SyncTarget } from "../sync/types.js";
 import { VERCEL_TARGETS, vercelTarget } from "../sync/vercel.js";
 import { repoCtx } from "./secrets.js";
 
@@ -23,12 +23,20 @@ const isService = (x: string): x is Service => (SERVICES as string[]).includes(x
 /** A Convex deploy key works for one deployment, so the vault keeps one per deployment. */
 const convexKeyName = (deployment: string) => `${TOKEN_NAMES.convex}.${deployment}`;
 
+/** A token with a line break in it cannot go in a header, and the error for that would print it. */
+function usable(token: string, name: string): string {
+  const t = token.trim();
+  if (!t) throw new Error("no token given");
+  if (!/^[\x21-\x7e]+$/.test(t)) throw new Error(`${name} holds a space, a line break or another character no token has`);
+  return t;
+}
+
 export async function integrationToken(s: Session, service: Exclude<Service, "convex">): Promise<string> {
   const name = TOKEN_NAMES[service];
-  if (process.env[name]) return process.env[name]!;
+  if (process.env[name]) return usable(process.env[name]!, name);
   const p = await s.findProject(INTEGRATIONS.workspace, INTEGRATIONS.project);
   const fromVault = p ? (await s.values(p, INTEGRATIONS.env)).get(name) : undefined;
-  if (fromVault) return fromVault;
+  if (fromVault) return usable(fromVault, name);
   if (service === "github") {
     try {
       const t = execFileSync("gh", ["auth", "token"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -58,8 +66,7 @@ export async function convexDeployKey(s: Session, deployment: string): Promise<s
 
 /** Stores a token where every enrolled machine finds it. Returns what it was stored for. */
 export async function storeToken(s: Session, service: Service, token: string): Promise<string> {
-  const value = token.trim();
-  if (!value) throw new Error("no token given");
+  const value = usable(token, "the token");
   const deployment = service === "convex" ? parseDeployKey(value).name : undefined;
   const { project } = await s.ensureProject(INTEGRATIONS.workspace, INTEGRATIONS.project);
   await s.write(project, INTEGRATIONS.env, new Map([[deployment ? convexKeyName(deployment) : TOKEN_NAMES[service], value]]));
@@ -83,7 +90,8 @@ export interface SavedSync {
   deployment?: string;
 }
 
-export async function runSync(s: Session, values: Map<string, string>, target: SyncTarget, opts: { prune?: boolean; dryRun?: boolean; yes?: boolean }): Promise<SyncPlan> {
+/** Shows the plan, asks, and applies it. False when it was only shown, or turned down. */
+export async function runSync(values: Map<string, string>, target: SyncTarget, opts: { prune?: boolean; dryRun?: boolean; yes?: boolean }): Promise<boolean> {
   const plan = await target.plan(values, { prune: !!opts.prune });
   out(plan.target);
   if (plan.create.length) out(`  create:  ${plan.create.join(", ")}`);
@@ -94,13 +102,13 @@ export async function runSync(s: Session, values: Map<string, string>, target: S
   const n = plan.create.length + plan.update.length + plan.remove.length;
   if (n === 0) {
     out("  nothing to change");
-    return plan;
+    return !opts.dryRun;
   }
-  if (opts.dryRun) return plan;
-  if (!(await confirm(`Apply ${n} change(s)?`, opts.yes))) return plan;
+  if (opts.dryRun) return false;
+  if (!(await confirm(`Apply ${n} change(s)?`, opts.yes))) return false;
   await target.apply(values, plan);
   out("  done");
-  return plan;
+  return true;
 }
 
 export async function buildTarget(s: Session, saved: SavedSync, fetchImpl?: Fetch): Promise<SyncTarget> {
@@ -115,7 +123,7 @@ export async function buildTarget(s: Session, saved: SavedSync, fetchImpl?: Fetc
   if (saved.target === "cloudflare") {
     if (!saved.worker) throw new Error("cloudflare sync needs --worker");
     const token = await integrationToken(s, "cloudflare");
-    const account = saved.account ?? process.env.CLOUDFLARE_ACCOUNT_ID ?? (await cloudflareAccount(token, fetchImpl));
+    const account = saved.account ?? (process.env.CLOUDFLARE_ACCOUNT_ID || (await cloudflareAccount(token, fetchImpl)));
     return cloudflareTarget({ worker: saved.worker, account, token, fetch: fetchImpl });
   }
   if (saved.target === "convex") {
@@ -130,7 +138,7 @@ export async function buildTarget(s: Session, saved: SavedSync, fetchImpl?: Fetc
 
 /** Adds a sync to the saved ones. One to the same destination is replaced, whatever it sent there. */
 export function rememberSync(list: SavedSync[], saved: SavedSync): SavedSync[] {
-  const where = (x: SavedSync) => JSON.stringify(Object.entries({ ...x, env: undefined, only: undefined, split: undefined }).filter(([, v]) => v !== undefined).sort());
+  const where = (x: SavedSync) => JSON.stringify(Object.entries({ ...x, env: undefined, only: undefined, split: undefined, secret: undefined }).filter(([, v]) => v !== undefined).sort());
   return [...list.filter((x) => where(x) !== where(saved)), saved];
 }
 
@@ -174,17 +182,19 @@ export function register(program: Command) {
       .option("--save", "remember this sync in .envtrove.json");
 
   const runOne = async (saved: SavedSync, o: any) => {
-    const only: string | undefined = o.only ?? saved.only;
-    if (only && o.prune) throw new Error("--prune deletes what the vault does not have, and with --only that would be every other variable; use one or the other");
+    if (o.only && o.prune) throw new Error("--prune deletes what the vault does not have, and with --only that would be every other variable; use one or the other");
     const s = await Session.open();
     const ctx = repoCtx(undefined, saved.env);
     const p = await s.findProject(ctx.workspace, ctx.projectName);
     if (!p) throw new Error(`no vault project ${ctx.workspace}/${ctx.projectName}`);
-    const values = filterValues(await s.values(p, ctx.env), only);
-    await runSync(s, values, await buildTarget(s, saved), o);
-    if (o.save) {
+    // A saved sync keeps to its own names, whatever --only asks of it, and so has nothing to prune.
+    const values = filterValues(filterValues(await s.values(p, ctx.env), saved.only), o.only);
+    const applied = await runSync(values, await buildTarget(s, saved), { ...o, prune: o.prune && !saved.only });
+    if (o.prune && saved.only) out(`  note:    not pruned, because this sync is saved with --only ${saved.only}`);
+    if (o.save && !applied) out("  not saved to .envtrove.json: the plan was not applied");
+    else if (o.save) {
       const link = readLink(ctx.repo) ?? { workspace: ctx.workspace, project: ctx.projectName };
-      writeLink(ctx.repo, { ...link, sync: rememberSync((link.sync ?? []) as SavedSync[], only ? { ...saved, only } : saved) });
+      writeLink(ctx.repo, { ...link, sync: rememberSync((link.sync ?? []) as SavedSync[], o.only ? { ...saved, only: o.only } : saved) });
       out("  saved to .envtrove.json");
     }
   };
@@ -223,7 +233,7 @@ export function register(program: Command) {
     .requiredOption("--worker <name>", "the deployed Worker; a wrangler environment is a Worker named <name>-<environment>")
     .option("--account <id>", "account id; without it CLOUDFLARE_ACCOUNT_ID, or the only account the token can see")
     .action(async (o) => {
-      await runOne({ target: "cloudflare", worker: o.worker, account: o.account, env: o.env ?? repoCtx(undefined, undefined).env }, o);
+      await runOne({ target: "cloudflare", worker: o.worker, account: o.account ?? (process.env.CLOUDFLARE_ACCOUNT_ID || undefined), env: o.env ?? repoCtx(undefined, undefined).env }, o);
     });
 
   common(sync.command("convex"))

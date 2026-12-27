@@ -1,3 +1,4 @@
+import { ApiError } from "../../src/core/api";
 import type { Session, Project } from "../../src/core/session";
 import { parseRemote } from "../../src/core/inventory";
 import { searchIndex } from "../../src/scan/search";
@@ -132,7 +133,12 @@ function renderProject(s: Session, p: Project, into: HTMLElement, envs: string[]
       ] };
     });
   const add = h("button", { type: "button", onClick: () => editValue(s, p, current, null, into) }, "Add variable");
-  const del = h("button", { type: "button", class: "small danger", onClick: () => deleteProject(s, p, into) }, "Delete project…");
+  const del = h("button", { type: "button", class: "small danger" }, "Delete project…");
+  del.addEventListener("click", async () => {
+    del.disabled = true; // a second click while it loads would open a second dialog
+    await deleteProject(s, p, into);
+    del.disabled = false;
+  });
   const filter = h("input", { type: "search", placeholder: "Filter variable names", "aria-label": "Filter variable names" });
   const results = h("div");
   const update = () => {
@@ -160,30 +166,37 @@ async function deleteProject(s: Session, p: Project, into: HTMLElement) {
   const ok = h("button", { value: "delete", class: "danger", disabled: true }, "Delete for good");
   typed.addEventListener("input", () => (ok.disabled = typed.value.trim() !== label));
   const dlg = h("dialog", { class: "edit", "aria-label": `Delete ${label}` });
-  dlg.append(
-    h(
-      "form",
-      { method: "dialog" },
-      h("h3", {}, `Delete ${label}?`),
-      h("p", {}, "This removes every environment, value and past version of this project from the vault, for every machine. It cannot be undone."),
-      contents.length
-        ? h("ul", {}, ...contents.map((x) => h("li", {}, h("code", {}, x.env), `: ${x.variables} variable(s)`)))
-        : h("p", { class: "meta" }, "No variables stored."),
-      h("label", {}, `Type ${label} to confirm`, typed),
-      h("menu", {}, h("button", { value: "cancel" }, "Cancel"), ok),
-    ),
+  const cancel = h("button", { type: "button", onClick: () => dlg.close() }, "Cancel");
+  const form = h(
+    "form",
+    { method: "dialog" },
+    h("h3", {}, `Delete ${label}?`),
+    h("p", {}, "This removes every environment, value and past version of this project from the vault, for every machine. It cannot be undone."),
+    contents.length
+      ? h("ul", {}, ...contents.map((x) => h("li", {}, h("code", {}, x.env), `: ${x.variables} variable(s)`)))
+      : h("p", { class: "meta" }, "No variables stored."),
+    h("label", {}, `Type ${label} to confirm`, typed),
+    h("menu", {}, cancel, ok),
   );
-  dlg.addEventListener("close", async () => {
-    const confirmed = dlg.returnValue === "delete" && typed.value.trim() === label;
-    dlg.remove();
-    if (!confirmed || !into.isConnected) return;
-    try {
-      const removed = await s.deleteProject(p);
-      toast(`Deleted ${label} (${removed} stored version(s)).`);
-      into.dispatchEvent(new CustomEvent(PROJECT_DELETED));
-    } catch (e) {
-      toast((e as Error).message, "error");
-    }
+  dlg.append(form);
+  // Open until the vault answers, so nothing is typed into a page that is about to be redrawn.
+  let busy = false;
+  dlg.addEventListener("cancel", (e) => busy && e.preventDefault());
+  dlg.addEventListener("close", () => dlg.remove());
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (busy || typed.value.trim() !== label) return;
+    busy = typed.disabled = cancel.disabled = ok.disabled = true;
+    ok.textContent = "Deleting...";
+    const removed = await s.deleteProject(p).catch((e: Error) => {
+      // A browser cannot tell a missing route from a missing server: both fail before the answer.
+      const old = e instanceof ApiError && e.status === 0 ? ". If the other tabs work, its backend is older than this page: run `npx convex deploy` from an up-to-date checkout" : "";
+      toast(e.message + old, "error");
+    });
+    dlg.close();
+    if (removed === undefined) return;
+    toast(`Deleted ${label} (${removed} stored version(s)).`);
+    into.dispatchEvent(new CustomEvent(PROJECT_DELETED));
   });
   document.body.append(dlg);
   dlg.showModal();

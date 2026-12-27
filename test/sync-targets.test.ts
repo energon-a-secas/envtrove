@@ -2,7 +2,7 @@
 // the documented shapes: what is written, what is left alone, and that no error repeats a value.
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Command } from "commander";
 import { buildTarget, convexDeployKey, register, rememberSync, runSync, storeToken, vercelLink } from "../src/commands/sync";
 import { setup } from "../src/commands/devices";
@@ -35,7 +35,7 @@ async function sync(t: SyncTarget, values: Record<string, string>, prune = false
 const skipped = (p: { skipped: { name: string }[] }) => p.skipped.map((s) => s.name);
 
 describe("vercel sync", () => {
-  type Row = { id: string; key: string; value: string; type: string; target: string[]; customEnvironmentIds?: string[]; gitBranch?: string; configurationId?: string };
+  type Row = { id: string; key: string; value: string; type: string; target: string[]; customEnvironmentIds?: string[]; gitBranch?: string; configurationId?: string; edgeConfigId?: string; visibility?: string };
   /** Keeps records as Vercel does: one value for a list of targets, no two for one key and target. */
   function vercel(rows: Row[], over: (c: Call) => Reply = () => undefined) {
     let n = 100;
@@ -122,6 +122,57 @@ describe("vercel sync", () => {
     expect(v.rows[0]).toMatchObject({ value: "all", target: ["production", "preview", "development"] });
   });
 
+  it("says what is left of a split whose answers get lost", async () => {
+    const lost = (failing: (c: Call, n: number) => boolean, applied: boolean) => {
+      let n = 0;
+      const rows = shared();
+      const v = vercel(rows);
+      const fetch: Fetch = async (url, init = {}) => {
+        const call = { method: init.method ?? "GET", url, body: init.body ? JSON.parse(String(init.body)) : undefined, headers: {} };
+        if (call.method === "GET" || !failing(call, n++)) return v.fetch(url, init);
+        if (applied) await v.fetch(url, init);
+        throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } });
+      };
+      return { ...v, run: () => sync(target(fetch, { split: true }), { KEY: SECRET, OLD: "old", EQUAL: "same" }).catch((e: Error) => e.message) };
+    };
+    // Taken off the shared record, but the answer never came: put back.
+    const detach = lost((c, n) => n === 0, true);
+    expect(await detach.run()).toBe("vercel split KEY: fetch failed (ECONNRESET). KEY is shared again, as before.");
+    expect(detach.rows[0].target).toEqual(["production", "preview", "development"]);
+    // Never reached Vercel: nothing to undo.
+    const nothing = lost((c, n) => n === 0, false);
+    expect(await nothing.run()).toMatch(/KEY is unchanged\.$/);
+    expect(nothing.writes()).toEqual([]);
+    // The new record was made after all: not undone, and not called missing.
+    const made = lost((c) => c.method === "POST", true);
+    expect(await made.run()).toMatch(/KEY did get its own value in production/);
+    expect(made.seen("production").KEY).toBe(SECRET);
+    // Neither the new record nor the way back worked.
+    const gone = lost((c, n) => n > 0, false);
+    expect(await gone.run()).toMatch(/KEY may have no value in production now; check it in Vercel\.$/);
+    // A plain refusal changed nothing, and is passed on as it is.
+    const refused = vercel(shared(), (c) => (c.method === "PATCH" ? Response.json({ error: { code: "forbidden", message: "Not allowed" } }, { status: 403 }) : undefined));
+    expect(await sync(target(refused.fetch, { split: true }), { KEY: SECRET }).catch((e: Error) => e.message)).toBe("vercel split KEY: HTTP 403 [forbidden] Not allowed");
+  });
+
+  it("writes nothing when a record changed after the plan was shown", async () => {
+    const rows = ["KEY", "GONE"].map((key): Row => ({ id: key, key, value: "old", type: "encrypted", target: ["production"] }));
+    for (const values of [new Map([["KEY", SECRET], ["GONE", "old"]]), new Map([["KEY", "old"]])]) {
+      const v = vercel(structuredClone(rows));
+      const t = target(v.fetch);
+      const plan = await t.plan(values, { prune: true });
+      v.rows.forEach((r) => (r.target = ["production", "preview"]));
+      await expect(t.apply(values, plan)).rejects.toThrow(/changed since the plan was made, and nothing was written/);
+      expect(v.writes()).toEqual([]);
+    }
+  });
+
+  it("keeps a secret secret when it splits it", async () => {
+    const v = vercel([{ id: "a", key: "KEY", value: "x", type: "encrypted", visibility: "secret", target: ["preview", "development"] }]);
+    await sync(target(v.fetch, { target: "development", split: true }), { KEY: SECRET });
+    expect(v.writes().find((c) => c.method === "POST")!.body).toEqual([{ key: "KEY", value: SECRET, type: "sensitive", target: ["development"] }]);
+  });
+
   it("treats a 201 that lists failures as a failure", async () => {
     const rows: Row[] = [];
     const v = vercel(rows);
@@ -138,9 +189,10 @@ describe("vercel sync", () => {
       { id: "a", key: "TWICE", value: "1", type: "encrypted", target: ["production"] },
       { id: "b", key: "TWICE", value: "2", type: "encrypted", target: ["production", "preview"] },
       { id: "c", key: "DB_URL", value: "3", type: "encrypted", target: ["production"], configurationId: "icfg_1" },
+      { id: "d", key: "EDGE_CONFIG", value: "4", type: "encrypted", target: ["production"], edgeConfigId: "ecfg_1" },
     ]);
     expect(skipped(await sync(target(v.fetch, { split: true }), { TWICE: "x", DB_URL: "y" }))).toEqual(["TWICE", "DB_URL"]);
-    expect(skipped(await sync(target(v.fetch, { split: true }), {}, true))).toEqual(["TWICE", "DB_URL"]);
+    expect(skipped(await sync(target(v.fetch, { split: true }), {}, true))).toEqual(["TWICE", "DB_URL", "EDGE_CONFIG"]);
     expect(v.writes()).toEqual([]);
     for (const extra of [{ pagination: { next: 5 } }, { hiddenProductionEnvCount: 2 }])
       await expect(target(api(() => Response.json({ envs: [], ...extra })).fetch).plan(new Map(), { prune: false })).rejects.toThrow(/vercel:/);
@@ -187,6 +239,9 @@ describe("cloudflare sync", () => {
     await sync(target(w.fetch), Object.fromEntries(Array.from({ length: 149 }, (_, i) => [`K${i}`, "v"])), true);
     expect(w.writes().map((c) => Object.keys(c.body.secrets).length)).toEqual([100, 50]);
     expect(w.writes()[0].body.secrets.OLD).toBeNull();
+    let n = 0;
+    const cut = worker([], (c) => { if (c.method === "PATCH" && n++) throw new TypeError("fetch failed"); return undefined; });
+    await expect(sync(target(cut.fetch), Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`K${i}`, "v"])))).rejects.toThrow("cloudflare update secrets (the first 100 changes are already live): fetch failed");
     const idle = worker([]);
     await sync(target(idle.fetch), {});
     expect(idle.writes()).toEqual([]);
@@ -239,6 +294,13 @@ describe("convex sync", () => {
     });
   });
 
+  it("says that it cannot see variables marked as secret", async () => {
+    const note = async (values: Record<string, string>, prune: boolean) => (await target(deployment({ SAME: "1" }).fetch).plan(new Map(Object.entries(values)), { prune })).notes;
+    expect(await note({ SAME: "1" }, false)).toBeUndefined();
+    expect(await note({ SAME: "1", NEW: "n" }, false)).toEqual([expect.stringMatching(/a create may replace one$/)]);
+    expect(await note({ SAME: "1" }, true)).toEqual([expect.stringMatching(/--prune leaves them$/)]);
+  });
+
   it("retries a race, explains a refusal, and repeats neither a value nor the key", async () => {
     let n = 0;
     const racing = deployment({}, (c) => (c.url.includes("/update_") && n++ < 2 ? Response.json({ code: "OptimisticConcurrencyControlFailure", message: "changed while it was being run" }, { status: 503, headers: { "retry-after": "0" } }) : undefined));
@@ -259,7 +321,9 @@ describe("convex sync", () => {
   it("accepts keys for one deployment only", () => {
     expect(parseDeployKey(KEY)).toEqual({ type: "prod", name: "happy-otter-123" });
     expect(parseDeployKey("dev:tall-fox-1|abc\n")).toEqual({ type: "dev", name: "tall-fox-1" });
-    for (const bad of ["project:me:app|x", "preview:me:app|x", "prod:happy-otter-123", "", "<missing_deploy_key>"]) expect(() => parseDeployKey(bad)).toThrow(/one deployment/);
+    expect(parseDeployKey("custom:tall-fox-1|abc")).toEqual({ type: "custom", name: "tall-fox-1" });
+    expect(parseDeployKey("tall-fox-1|abc")).toEqual({ type: "prod", name: "tall-fox-1" });
+    for (const bad of ["convex-self-hosted|01ab", "anonymous-agent|01ab", "prod:tall-fox-1|a\0b", "project:me:app|x", "preview:me:app|x", "prod:happy-otter-123", "", "<missing_deploy_key>"]) expect(() => parseDeployKey(bad)).toThrow(/one deployment/);
   });
 });
 
@@ -268,6 +332,10 @@ describe("sync errors", () => {
     expect(repeats(`bad value "${SECRET}"`, [SECRET])).toBe(true);
     expect(repeats("unexpected 'value_0123456789' in input", [SECRET])).toBe(true);
     expect(repeats("got: abc", ["abc"])).toBe(true);
+    expect(repeats("Invalid value 731.", ["731"])).toBe(true);
+    for (const cut of ["sk_live_sync...", "sk_live_sync\u2026"]) expect(repeats(`Invalid value "${cut}"`, [SECRET])).toBe(true);
+    expect(repeats(String.raw`{"was":"a\"b\nc\\d"}`, ['a"b\nc\\d'])).toBe(true);
+    expect(repeats("no such host p%40ss%2Fw", ["p@ss/w"])).toBe(true);
     expect(repeats("name is not allowed", [SECRET, "", "3000"])).toBe(false);
   });
 
@@ -294,6 +362,8 @@ describe("saved syncs", () => {
       { target: "convex", deployment: "happy-otter-123", env: "prod" },
       { ...vercel, env: "staging", only: "A", split: true },
     ]);
+    const netlify = { target: "netlify" as const, site: "s", context: "production", env: "prod" };
+    expect(rememberSync([{ ...netlify, secret: false }], { ...netlify, secret: true })).toEqual([{ ...netlify, secret: true }]);
     expect(rememberSync(list, { ...vercel, context: "preview" })).toHaveLength(3);
   });
 
@@ -302,6 +372,73 @@ describe("saved syncs", () => {
     register(program);
     const run = program.parseAsync(["node", "envtrove", "sync", "convex", "--deployment", "happy-otter-123", "-e", "prod", "--only", "A", "--prune"]);
     await expect(run).rejects.toThrow(/--only that would be every other variable/);
+  });
+
+  describe("from the command line", () => {
+    const env = { ...process.env };
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      process.env = { ...env };
+    });
+
+    /** An enrolled machine in a repo whose vault project holds three variables, and two hosts. */
+    async function start() {
+      const { fetch } = backend();
+      const m = machine("saved");
+      m.use();
+      await setup({ url: URL_, name: "mac", bootstrapToken: BOOTSTRAP, fetch });
+      const s = await Session.open({ fetch });
+      const { project } = await s.ensureProject("me", "app");
+      await s.write(project, "prod", new Map([["PUBLIC_URL", "https://x.test"], ["CLERK", "clerk"], ["STRIPE_KEY", SECRET]]));
+      const repo = gitRepo(m.home, "app", {});
+      const file = path.join(repo, ".envtrove.json");
+      const save = (sync: unknown[]) => fs.writeFileSync(file, JSON.stringify({ workspace: "me", project: "app", sync }));
+      save([]);
+      vi.spyOn(process, "cwd").mockReturnValue(repo);
+      Object.assign(process.env, { VERCEL_TOKEN: "v", NETLIFY_AUTH_TOKEN: "n", CLOUDFLARE_API_TOKEN: "c", CLOUDFLARE_ACCOUNT_ID: "" });
+      const hosts = api((c) => {
+        if (c.url.includes("api.vercel.com")) return Response.json(c.method === "GET" ? { envs: [{ id: "old", key: "OLD_V", type: "encrypted", target: ["production"] }] } : { failed: [] });
+        if (c.url.includes("api.netlify.com")) return Response.json(c.url.includes("/sites/") ? { id: "s", account_id: "a" } : [{ key: "OLD_N", values: [{ id: "1", context: "production", value: "x" }] }]);
+        const result = c.url.includes("/accounts?") ? [{ id: "only", name: "n" }] : c.url.endsWith("/settings") ? {} : [];
+        return Response.json({ success: true, result });
+      });
+      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.startsWith(URL_) ? fetch(url, init!) : hosts.fetch(url, init)));
+      const run = async (...args: string[]) => {
+        hosts.calls.length = 0;
+        const program = new Command();
+        register(program);
+        await program.parseAsync(["node", "envtrove", "sync", ...args]);
+        return hosts.writes();
+      };
+      return { run, save, saved: () => JSON.parse(fs.readFileSync(file, "utf8")).sync };
+    }
+
+    it("keeps a saved sync to its own names, and prunes only the syncs that send everything", async () => {
+      const { run, save } = await start();
+      save([{ target: "vercel", project: "shop", context: "production", env: "prod", only: "PUBLIC_URL" }, { target: "netlify", site: "s", context: "production", env: "prod" }]);
+      const sent = (calls: Call[], host: string) => calls.filter((c) => c.method === "POST" && c.url.includes(host)).flatMap((c) => c.body.map((x: { key: string }) => x.key));
+
+      const some = await run("--only", "STRIPE_KEY", "-y");
+      expect(sent(some, "vercel")).toEqual([]);
+      expect(sent(some, "netlify")).toEqual(["STRIPE_KEY"]);
+
+      const all = await run("--prune", "-y");
+      expect(sent(all, "vercel")).toEqual(["PUBLIC_URL"]);
+      expect(sent(all, "netlify").sort()).toEqual(["CLERK", "PUBLIC_URL", "STRIPE_KEY"]);
+      expect(all.filter((c) => c.method === "DELETE").map((c) => c.url)).toEqual([expect.stringContaining("/env/OLD_N?")]);
+    });
+
+    it("saves only what was applied, with the account it went to", async () => {
+      const { run, saved } = await start();
+      expect(await run("cloudflare", "--worker", "shop", "-e", "prod", "--save", "--dry-run")).toEqual([]);
+      expect(saved()).toEqual([]);
+      const [write] = await run("cloudflare", "--worker", "shop", "-e", "prod", "-y"); // the account id is empty: looked up
+      expect(write.url).toContain("/accounts/only/");
+      process.env.CLOUDFLARE_ACCOUNT_ID = "acc1";
+      await run("cloudflare", "--worker", "shop", "-e", "prod", "--only", "CLERK", "--save", "-y");
+      expect(saved()).toEqual([{ target: "cloudflare", worker: "shop", account: "acc1", env: "prod", only: "CLERK" }]);
+    });
   });
 });
 
@@ -319,6 +456,12 @@ describe("sync tokens", () => {
     await storeToken(s, "convex", "dev:tall-fox-1|two");
     expect(await storeToken(s, "vercel", " vcp_token ")).toBe("vercel");
     await expect(storeToken(s, "convex", "project:me:app|x")).rejects.toThrow(/one deployment/);
+    // Two lines of input: fetch would refuse the header with an error that prints all of it.
+    const torn = await storeToken(s, "cloudflare", "cf_token\nsecond line").catch((e: Error) => e.message);
+    expect(torn).toMatch(/line break/);
+    expect(torn).not.toContain("cf_token");
+    process.env.CLOUDFLARE_API_TOKEN = "cf_token\nsecond line";
+    await expect(buildTarget(s, { target: "cloudflare", worker: "w", env: "prod" })).rejects.toThrow(/^CLOUDFLARE_API_TOKEN holds/);
 
     expect(await convexDeployKey(s, "tall-fox-1")).toBe("dev:tall-fox-1|two");
     process.env.CONVEX_DEPLOY_KEY = "prod:other-cat-9|env";
@@ -328,7 +471,7 @@ describe("sync tokens", () => {
 
     const v = api((c) => (c.method === "GET" ? Response.json({ envs: [] }) : Response.json({ created: [], failed: [] }, { status: 201 })));
     const t = await buildTarget(s, { target: "vercel", project: "shop", env: "prod" }, v.fetch);
-    await runSync(s, new Map([["A_KEY", SECRET]]), t, { yes: true });
+    await runSync(new Map([["A_KEY", SECRET]]), t, { yes: true });
     expect(v.writes()[0].headers.authorization).toBe("Bearer vcp_token");
     await expect(buildTarget(s, { target: "heroku" as never, repo: "me/app", env: "prod" })).rejects.toThrow(/unknown sync target/);
   });

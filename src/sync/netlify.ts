@@ -49,7 +49,7 @@ export function netlifyTarget(opts: { site: string; context: string; token: stri
       for (const [k, cur] of prune ? byKey : []) {
         if (values.has(k)) continue;
         const own = cur.values.find((x) => x.context === opts.context);
-        if (opts.context === "all" || (own && cur.values.length === 1)) plan.remove.push(k);
+        if (own && cur.values.length === 1) plan.remove.push(k);
         else if (own?.id) {
           plan.remove.push(k);
           valueOnly.set(k, own.id);

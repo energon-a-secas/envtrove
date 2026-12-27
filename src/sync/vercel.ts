@@ -25,6 +25,7 @@ interface Row {
   id: string;
   key: string;
   type: string;
+  visibility?: string; // "secret" goes with type "sensitive", but a record can carry either alone
   value?: string;
   decrypted?: boolean;
   target?: string[] | string;
@@ -32,6 +33,7 @@ interface Row {
   gitBranch?: string | null;
   configurationId?: string | null;
   contentHint?: unknown;
+  edgeConfigId?: string | null;
 }
 
 export function vercelTarget(opts: { project: string; team?: string; target: string; token: string; split?: boolean; fetch?: Fetch }): SyncTarget {
@@ -46,12 +48,30 @@ export function vercelTarget(opts: { project: string; team?: string; target: str
   const shared = (r: Row) => others(r).target.length + others(r).customEnvironmentIds.length > 0;
   const sharedWith = (r: Row) => [...others(r).target, ...(others(r).customEnvironmentIds.length ? ["custom environments"] : [])].join(", ");
 
+  const covers = (r: Row) => targetsOf(r).includes(opts.target) && !r.gitBranch; // a preview value for one git branch is not this sync's
+  const secret = (r: Row) => r.type === "sensitive" || r.visibility === "secret";
+  const identity = (r: Row) => JSON.stringify([r.id, [...targetsOf(r)].sort(), [...(r.customEnvironmentIds ?? [])].sort()]);
+
+  /** Every record that covers this target. */
+  async function list(): Promise<Row[]> {
+    type List = { envs: Row[]; pagination?: { next?: unknown }; hiddenProductionEnvCount?: number };
+    const res = await http<List | Row[]>(f, envUrl("v10"), { headers }, `vercel project ${opts.project}`, {
+      explain: { ...explain, "404": "no such project for this token; check --project and --team" },
+    });
+    const all: List = Array.isArray(res) ? { envs: res } : res;
+    if (!Array.isArray(all?.envs)) throw new Error("vercel: unexpected answer to the list of variables");
+    // Working from part of the list could overwrite or duplicate what it leaves out.
+    if (all.pagination?.next) throw new Error("vercel: the project has more variables than one answer holds; envtrove cannot sync it safely yet");
+    if (all.hiddenProductionEnvCount) throw new Error(`vercel: this token cannot see ${all.hiddenProductionEnvCount} production variable(s); use one that can`);
+    return all.envs.filter(covers);
+  }
+
   /** The record behind each name in this target, from the last plan. */
   let rows = new Map<string, Row>();
 
   /** The value as Vercel has it, or undefined when it cannot be read back (a sensitive one never can). */
   async function current(r: Row): Promise<string | undefined> {
-    if (r.type === "sensitive") return undefined;
+    if (secret(r)) return undefined;
     const readable = (x?: Row) => (x && typeof x.value === "string" && (x.decrypted === true || x.type === "plain") ? x.value : undefined);
     return readable(r) ?? readable(await http<Row>(f, envUrl("v1", r.id), { headers }, `vercel read ${r.key}`, { explain }));
   }
@@ -70,32 +90,48 @@ export function vercelTarget(opts: { project: string; team?: string; target: str
     if (failed.length) throw new SyncError(`vercel did not create: ${failed.map((x) => x.text || "a variable").join("; ")}`, 201, failed.flatMap((x) => x.codes));
   }
   const patch = (r: Row, body: object, what: string, sent: string[] = []) => http(f, envUrl("v10", r.id), { method: "PATCH", headers, body: JSON.stringify(body) }, what, { sent });
+  /**
+   * Takes this target off a shared record and makes its own, in that order: the other way round
+   * would conflict. No value goes with the first step. When either fails, or its answer is lost,
+   * what Vercel now holds decides what to undo.
+   */
+  async function split(r: Row, value: string) {
+    let detached = false;
+    try {
+      await patch(r, others(r), `vercel split ${r.key}`);
+      detached = true;
+      await create([{ key: r.key, value, type: secret(r) ? "sensitive" : typeFor(r.key) }]);
+    } catch (e) {
+      if (!detached && e instanceof SyncError && e.status < 500) throw e; // refused outright: nothing changed
+      throw new Error(`${(e as Error).message}. ${await undoSplit(r)}`);
+    }
+  }
+  async function undoSplit(r: Row): Promise<string> {
+    try {
+      const now = (await list()).filter((x) => x.key === r.key);
+      if (now.some((x) => x.id === r.id)) return `${r.key} is unchanged.`;
+      if (now.length) return `${r.key} did get its own value in ${opts.target}; run the sync again to check it.`;
+      await patch(r, { target: targetsOf(r), customEnvironmentIds: r.customEnvironmentIds ?? [] }, `vercel restore ${r.key}`);
+      return `${r.key} is shared again, as before.`;
+    } catch {
+      return `${r.key} may have no value in ${opts.target} now; check it in Vercel.`;
+    }
+  }
   const typeFor = (key: string) => (opts.target === "development" || PUBLIC.test(key) ? "encrypted" : "sensitive");
 
   const target: SyncTarget = {
     label: `vercel:${opts.project} (${opts.target})`,
     async plan(values, { prune }) {
-      type List = { envs: Row[]; pagination?: { next?: unknown }; hiddenProductionEnvCount?: number };
-      const res = await http<List | Row[]>(f, envUrl("v10"), { headers }, `vercel project ${opts.project}`, {
-        explain: { ...explain, "404": "no such project for this token; check --project and --team" },
-      });
-      const list: List = Array.isArray(res) ? { envs: res } : res;
-      if (!Array.isArray(list?.envs)) throw new Error("vercel: unexpected answer to the list of variables");
-      // Working from part of the list could overwrite or duplicate what it leaves out.
-      if (list.pagination?.next) throw new Error("vercel: the project has more variables than one answer holds; envtrove cannot sync it safely yet");
-      if (list.hiddenProductionEnvCount) throw new Error(`vercel: this token cannot see ${list.hiddenProductionEnvCount} production variable(s); use one that can`);
-
       const plan: SyncPlan = { target: target.label, create: [], update: [], remove: [], skipped: [], notes: [] };
       const skip = (name: string, reason: string) => void plan.skipped.push({ name, reason });
       const here = new Map<string, Row[]>();
-      // A preview value for one git branch is a record of its own, and not this sync's.
-      for (const r of list.envs) if (targetsOf(r).includes(opts.target) && !r.gitBranch) here.set(r.key, [...(here.get(r.key) ?? []), r]);
+      for (const r of await list()) here.set(r.key, [...(here.get(r.key) ?? []), r]);
       rows = new Map();
       /** The one record this sync may change for `key`, or undefined after saying why not. */
       const own = (key: string, verb: string): Row | undefined => {
         const [r, ...more] = here.get(key)!;
         if (more.length) return skip(key, `Vercel has ${more.length + 1} entries for it in ${opts.target}; delete all but one there`), undefined;
-        if (r.type === "system" || r.configurationId || r.contentHint) return skip(key, "managed by Vercel or an integration"), undefined;
+        if (r.type === "system" || r.configurationId || r.contentHint || r.edgeConfigId) return skip(key, "managed by Vercel or an integration"), undefined;
         if (shared(r) && !opts.split) return skip(key, `not ${verb}: its value is shared with ${sharedWith(r)}; --split gives ${opts.target} its own`), undefined;
         rows.set(key, r);
         if (shared(r)) plan.notes!.push(`${key} is ${verb} for ${opts.target} only; the value ${sharedWith(r)} had stays`);
@@ -129,22 +165,19 @@ export function vercelTarget(opts: { project: string; team?: string; target: str
         if (!r) throw new Error(`vercel: ${key} is not in the last plan`);
         return r;
       };
+      // The plan may have waited for an answer. A record that covers another target by now is not
+      // the one the person agreed to change.
+      const planned = [...plan.update, ...plan.remove];
+      const now = planned.length ? await list() : [];
+      for (const key of planned) {
+        const found = now.filter((r) => r.key === key).map(identity);
+        if (found.length !== 1 || found[0] !== identity(row(key))) throw new Error(`vercel: ${key} changed since the plan was made, and nothing was written; run the sync again`);
+      }
       for (const key of plan.update) {
         const r = row(key);
         const value = values.get(key)!;
-        if (!shared(r)) {
-          await patch(r, { value }, `vercel set ${key}`, [value]);
-          continue;
-        }
-        // Creating first would conflict, so the target is taken off the shared record, and put back
-        // if its own record cannot be made. No value goes with either change.
-        await patch(r, others(r), `vercel split ${key}`);
-        try {
-          await create([{ key, value, type: r.type === "sensitive" ? "sensitive" : typeFor(key) }]);
-        } catch (e) {
-          const back = await patch(r, { target: targetsOf(r), customEnvironmentIds: r.customEnvironmentIds ?? [] }, `vercel restore ${key}`).then(() => true, () => false);
-          throw new Error(`${(e as Error).message}. ${back ? `${key} is shared again, as before.` : `${key} now has no value in ${opts.target}; set it in Vercel or run the sync again.`}`);
-        }
+        if (shared(r)) await split(r, value);
+        else await patch(r, { value }, `vercel set ${key}`, [value]);
       }
       for (let i = 0; i < plan.create.length; i += 50) await create(plan.create.slice(i, i + 50).map((key) => ({ key, value: values.get(key)!, type: typeFor(key) })));
       for (const key of plan.remove) {

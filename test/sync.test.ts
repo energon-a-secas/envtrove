@@ -62,9 +62,9 @@ describe("netlify sync", () => {
     await t.apply(new Map(), plan);
     expect(calls.filter((x) => x.method === "DELETE").map((x) => x.url.split("/env/")[1])).toEqual(["ONLY_PROD?site_id=site-1", "BOTH/value/v-3?site_id=site-1"]);
 
-    // With --context all the whole variable is this sync's to remove.
+    // "all" is one more context: variables without a value there are some other sync's.
     const all = await netlifyTarget({ site: "my-site", context: "all", token: "tok", fetch }).plan(new Map(), { prune: true });
-    expect(all.remove).toEqual(["ONLY_PROD", "BOTH", "ONLY_DEV", "EVERYWHERE"]);
+    expect(all.remove).toEqual(["EVERYWHERE"]);
   });
 
   it("leaves extra variables alone without --prune", async () => {

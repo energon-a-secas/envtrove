@@ -208,6 +208,7 @@ export function vaultView(ctx: Ctx): HTMLElement {
     const err = h("p", { class: "error", role: "alert" });
     const del = button("Delete for good", (b) => void busy(b, async () => {
       err.textContent = "";
+      typed.disabled = true;
       try {
         const r = await api.deleteProject(p.projectId, typed.value.trim());
         d.close();
@@ -215,7 +216,11 @@ export function vaultView(ctx: Ctx): HTMLElement {
         selected = null;
         await loadProjects();
       } catch (e) {
-        err.textContent = errorText(e);
+        // Closing the dialog does not stop a delete under way, so its failure still has to show.
+        if (d.open) err.textContent = errorText(e);
+        else toast(errorText(e), "error");
+      } finally {
+        typed.disabled = false;
       }
     }), "danger", { disabled: true });
     typed.addEventListener("input", () => (del.disabled = typed.value.trim() !== label));

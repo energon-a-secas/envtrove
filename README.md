@@ -129,15 +129,16 @@ What a repo needs is read in this order: `.env.schema` (Varlock decorators `@req
 
 Every sync prints a plan with names only and asks before it writes. `--dry-run` stops at the plan,
 `--only A,B` sends part of the environment, `--prune` deletes what the vault does not have, and
-`--save` keeps the sync in `.envtrove.json` (destinations, never tokens) for a plain `envtrove sync`.
+`--save` keeps an applied sync in `.envtrove.json` (destinations, never tokens) for a plain
+`envtrove sync`. A sync saved with `--only` never sends another name and never prunes.
 
 | Host | Token (`envtrove token set ...`, or the variable) | Good to know |
 |---|---|---|
-| Netlify | `netlify`, `NETLIFY_AUTH_TOKEN` | Writes one deploy context, and `--prune` stays inside it |
+| Netlify | `netlify`, `NETLIFY_AUTH_TOKEN` | Writes one deploy context, and `--prune` stays inside it. `all` is the value every context shares |
 | GitHub Actions | `github`, `GITHUB_TOKEN`, or the `gh` login | Secrets cannot be read back, so existing ones are always rewritten |
 | Vercel | `vercel`, `VERCEL_TOKEN` | Uses the project from `vercel link` without `--project`. A value Vercel shares between environments is skipped, unless `--split` gives this one its own. New variables are created as sensitive, except in development or with a public prefix like `NEXT_PUBLIC_` |
 | Cloudflare Workers | `cloudflare`, `CLOUDFLARE_API_TOKEN` with "Workers Scripts Write" | Existing secrets are always rewritten, and each run puts a new version of the Worker live. The Worker must exist; a wrangler environment is a Worker named `<name>-<environment>` |
-| Convex | `convex`, `CONVEX_DEPLOY_KEY` | One deploy key per deployment, with permission to view and write environment variables. All changes go in one request |
+| Convex | `convex`, `CONVEX_DEPLOY_KEY` | One deploy key per cloud deployment, with permission to view and write environment variables. All changes go in one request. Variables marked as secret in Convex are not listed: a create may replace one, and `--prune` leaves them |
 
 Vercel and Netlify use new values from the next deploy on.
 
@@ -289,8 +290,8 @@ and the universal DMG into a draft release, writes `latest.json` for the updater
 - The inventory (`find`, `status`) holds names, paths and keyed BLAKE2b fingerprints. The
   fingerprint key comes from the account key, so the server cannot test guesses.
 - Syncs decrypt on your machine and send each value straight to the host you named (GitHub values
-  are sealed to the repository key first). An error from a host is shown only when it repeats
-  none of the values sent.
+  are sealed to the repository key first). The text of a host's error is hidden when it quotes a
+  value that was sent, or six characters of one in a row.
 
 Not protected: malware on an enrolled machine; variable **names** and file paths, which the
 server sees; deletion by someone with your Convex admin access (history makes it recoverable).

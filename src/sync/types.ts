@@ -43,7 +43,11 @@ const MAX_WAIT_S = 60;
 /** `url` must hold no value: it can end up in an error message. */
 export async function http<T = any>(fetchImpl: Fetch, url: string, init: RequestInit, what: string, opts: HttpOptions = {}): Promise<T> {
   for (let attempt = 0; ; attempt++) {
-    const res = await fetchImpl(url, init);
+    const res = await fetchImpl(url, init).catch((e: any) => {
+      // "fetch failed" alone says nothing: which request it was, and the system's own code, do.
+      const said = repeats(String(e?.message), opts.sent ?? []) ? "no answer" : String(e?.message);
+      throw new Error(`${what}: ${said}${e?.cause?.code ? ` (${e.cause.code})` : ""}`, { cause: e });
+    });
     if (res.ok) return (res.status === 204 ? undefined : await res.json().catch(() => undefined)) as T;
     const { codes, message } = readError(await res.text().catch(() => ""));
     const after = Number(res.headers.get("retry-after") ?? attempt + 1);
@@ -72,14 +76,16 @@ export function readError(text: string): { codes: string[]; message: string } {
   return { codes: [...new Set(codes)], message: messages.length ? messages.join("; ") : text };
 }
 
-/** Whether `text` quotes any of `values`, whole or in part. Errs on the side of yes. */
+const PART = 6;
+
+/** Whether `text` quotes any of `values`: whole, escaped, or six characters of it in a row. Errs on the side of yes. */
 export function repeats(text: string, values: Iterable<string>): boolean {
-  const words = text.split(/[\s"'`\\,;:=()[\]{}<>]+/).filter(Boolean);
-  for (const v of values) {
-    if (!v) continue;
-    if (v.length >= 4 && text.includes(v)) return true;
-    if (words.some((w) => w === v || (w.length >= 6 && v.includes(w)))) return true;
-  }
+  const parts = new Set(Array.from({ length: Math.max(0, text.length - PART + 1) }, (_, i) => text.slice(i, i + PART)));
+  for (const value of values)
+    for (const v of value ? [value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value)] : []) {
+      if (text.includes(v)) return true;
+      for (let i = 0; i + PART <= v.length; i++) if (parts.has(v.slice(i, i + PART))) return true;
+    }
   return false;
 }
 

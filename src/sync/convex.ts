@@ -10,9 +10,13 @@ const MAX_VALUE = 8 * 1024;
 // Set by Convex itself, or read by its CLI to pick a deployment: never variables of the app.
 const SYSTEM = /^(CONVEX_CLOUD_URL|CONVEX_DEPLOY_KEY|CONVEX_DEPLOYMENT|CONVEX_DEPLOYMENT_TOKEN|CONVEX_SELF_HOSTED_(URL|ADMIN_KEY)|(PUBLIC_|NEXT_PUBLIC_|VITE_|REACT_APP_|EXPO_PUBLIC_)?CONVEX_(SITE_)?URL)$/;
 
-/** The deployment a deploy key belongs to. Throws for a key that names none, or a whole project. */
+/**
+ * The deployment a deploy key belongs to. Throws for a key that names none, or a whole project. A
+ * key without a type is an old one for production, or a self-hosted admin key: that one names no
+ * cloud deployment (word-word-number), and must not be sent to Convex.
+ */
 export function parseDeployKey(key: string): { name: string; type: string } {
-  const m = /^(?:(prod|dev|preview):)?([a-z0-9-]+)\|\S+$/.exec(key.trim());
+  const m = /^(?:(prod|dev|preview|custom):(?=[a-z0-9-]+\|)|(?=[a-z]+-[a-z]+-\d+\|))([a-z0-9-]+)\|[\x21-\x7e]+$/.exec(key.trim());
   if (!m) throw new Error("not a deploy key for one deployment (prod:name|... or dev:name|...); make one in the Convex dashboard under Deployment Settings > Deploy keys");
   return { type: m[1] ?? "prod", name: m[2] };
 }
@@ -32,7 +36,7 @@ export function convexTarget(opts: { deployKey: string; fetch?: Fetch }): SyncTa
   /** Asked for, as Convex's CLI does: the host has a region in it, or is a custom domain, and the key names neither. */
   async function deploymentUrl(): Promise<string> {
     if (base) return base;
-    const url = await http<string>(f, `${CONVEX_API}/deployment/url_for_key`, { method: "POST", headers: { ...headers, authorization: `Bearer ${key}` }, body: JSON.stringify({ deployKey: key }) }, `convex deployment ${name}`, { sent: [key], explain });
+    const url = await http<string>(f, `${CONVEX_API}/deployment/url_for_key`, { method: "POST", headers: { "content-type": "application/json", ...(/^(prod|dev):/.test(key) ? { authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify({ deployKey: key }) }, `convex deployment ${name}`, { sent: [key], explain });
     if (typeof url !== "string" || !/^https:\/\/[^/@?#]+\/?$/.test(url)) throw new Error(`convex: no address for deployment ${name}`);
     return (base = url.replace(/\/$/, ""));
   }
@@ -48,10 +52,11 @@ export function convexTarget(opts: { deployKey: string; fetch?: Fetch }): SyncTa
         if (SYSTEM.test(k)) plan.skipped.push({ name: k, reason: "Convex sets or reads this one itself" });
         else if (!NAME.test(k)) plan.skipped.push({ name: k, reason: "not a valid Convex variable name" });
         else if (bytes(v) > MAX_VALUE) plan.skipped.push({ name: k, reason: "over Convex's 8 KB limit" });
-        else if (!existing.has(k)) plan.create.push(k); // or one Convex marks as secret, which it leaves out of the list
+        else if (!existing.has(k)) plan.create.push(k);
         else if (existing.get(k) !== v) plan.update.push(k);
       }
       if (prune) for (const k of existing.keys()) if (!values.has(k) && !SYSTEM.test(k)) plan.remove.push(k);
+      if (prune || plan.create.length) plan.notes = [`Convex does not list variables marked as secret there: a create may replace one${prune ? ", and --prune leaves them" : ""}`];
       return plan;
     },
 
