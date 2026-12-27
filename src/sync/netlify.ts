@@ -65,9 +65,9 @@ export function netlifyTarget(opts: { site: string; context: string; token: stri
           method: "POST",
           headers,
           body: JSON.stringify(plan.create.map((key) => ({ key, ...(opts.secret ? { is_secret: true } : {}), values: [{ value: values.get(key), context: opts.context }] }))),
-        }, "netlify create env");
+        }, "netlify create env", { sent: plan.create.map((key) => values.get(key)!) });
       for (const key of plan.update)
-        await http(f, envUrl(key), { method: "PATCH", headers, body: JSON.stringify({ context: opts.context, value: values.get(key) }) }, `netlify set ${key}`);
+        await http(f, envUrl(key), { method: "PATCH", headers, body: JSON.stringify({ context: opts.context, value: values.get(key) }) }, `netlify set ${key}`, { sent: [values.get(key)!] });
       for (const key of plan.remove) await http(f, envUrl(key, valueOnly.get(key)), { method: "DELETE", headers }, `netlify delete ${key}`);
     },
   };
