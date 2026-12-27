@@ -46,7 +46,7 @@ function renderNav() {
   nav.append(tour);
   const s = app.state;
   const host = s.url ? s.url.replace(/^https?:\/\//, "") : "";
-  const word: Record<string, string> = { none: "not connected", active: "connected", pending: "waiting for approval", "no-keys": "keys missing", revoked: "revoked", unknown: "not in the vault", unreachable: "offline", error: "cannot check" };
+  const word: Record<string, string> = { none: "not connected", active: "connected", pending: "waiting for approval", "no-keys": "keys missing", revoked: "revoked", unknown: "not in the vault", "key-changed": "account key changed", unreachable: "offline", error: "cannot check" };
   status.replaceChildren(
     h("span", { class: `dot ${s.status}` }),
     h("span", {}, s.status === "none" ? "Not connected" : (word[s.status] ?? s.status).replace(/^./, c => c.toUpperCase())),

@@ -148,7 +148,7 @@ export function register(program: Command) {
 
   program
     .command("recover")
-    .description("approve this pending machine with the recovery phrase")
+    .description("approve this machine with the recovery phrase, or check the account key of one that is approved")
     .action(async () => {
       await recoverSelf(await ask("Recovery phrase: ", { hidden: true }));
       out("This machine is enrolled.");

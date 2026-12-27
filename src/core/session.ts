@@ -36,7 +36,7 @@ export function checkedAccountKey(keys: c.DeviceKeys, accountWrap: string, known
 export class AccountKeyChanged extends Error {
   constructor() {
     super(
-      "the vault sent a different account key than the one this device knows, so nothing was read or written. If you did not set the vault up again yourself, someone changed it on the deployment. If you did, confirm its new recovery phrase on this device (`envtrove recover`)",
+      "the vault sent a different account key than the one this device knows, so nothing was read or written. If you did not set the vault up again yourself, someone changed it on the deployment. If you did, confirm its new recovery phrase on this device (on the command line, `envtrove recover`)",
     );
   }
 }
@@ -52,7 +52,16 @@ export async function recoverWith(phrase: string, api: Api, keys: c.DeviceKeys, 
   const accountKey = c.unwrapWithRecovery(phrase, me.recovery.salt, me.recovery.wrap);
   const auth = c.accountAuthKeys(accountKey);
   remember(auth.pub);
-  if (me.status === "active") return void checkedAccountKey(keys, me.accountWrap ?? "", auth.pub);
+  if (me.status === "active") {
+    try {
+      checkedAccountKey(keys, me.accountWrap ?? "", auth.pub);
+      return;
+    } catch {
+      throw new Error(
+        "the phrase is right, but the vault holds another account key for this device, so someone changed it on the deployment. Add this device again and approve it with the phrase (on the command line, `envtrove enroll --url ... --recover`)",
+      );
+    }
+  }
   const accountWrap = c.sealTo(keys.boxPub, accountKey);
   const authSig = c.sign(auth.sec, approvalString(deviceId, keys.signPub, keys.boxPub, accountWrap));
   await api.post("/v1/devices/approve", { deviceId, accountWrap, authSig });

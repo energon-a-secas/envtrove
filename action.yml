@@ -7,6 +7,6 @@ runs:
     - shell: bash
       run: |
         cd "$GITHUB_ACTION_PATH"
-        npm ci --ignore-scripts --no-audit --no-fund
+        npm ci --include=dev --ignore-scripts --no-audit --no-fund
         npm run build
         echo "$GITHUB_ACTION_PATH/scripts/bin" >> "$GITHUB_PATH"

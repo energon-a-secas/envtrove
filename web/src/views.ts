@@ -295,9 +295,13 @@ export async function devicesView(s: Session, refresh: () => void): Promise<HTML
             d.scope ? `CI jobs that use this token stop working. If it leaked, rotate the values of ${scopeLabel(d)}.`
             : d.status === "pending" ? "It is still waiting for approval and never had the account key."
             : "It held the account key, so rotate what it could read."}`)) return;
-          await s.api.post("/v1/devices/revoke", { deviceId: d.id, authSig: c.sign(c.accountAuthKeys(s.accountKey).sec, revokeString(d.id)) });
-          toast(`Revoked ${d.name}.`);
-          refresh();
+          try {
+            await s.api.post("/v1/devices/revoke", { deviceId: d.id, authSig: c.sign(c.accountAuthKeys(s.accountKey).sec, revokeString(d.id)) });
+            toast(`Revoked ${d.name}.`);
+          } catch (e) {
+            toast((e as Error).message, "error");
+          }
+          refresh(); // also when it was revoked elsewhere, so the row says so
         } }, "Revoke"),
       ]),
     ),

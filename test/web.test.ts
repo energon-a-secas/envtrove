@@ -4,7 +4,7 @@ import type { DeviceKeys } from "../src/core/crypto";
 import * as c from "../src/core/crypto";
 import { deviceCode } from "../src/core/code";
 import { AccountKeyChanged, Session } from "../src/core/session";
-import { approve as approveFromCli, enrollRequest, setup } from "../src/commands/devices";
+import { approve as approveFromCli, enrollRequest, revoke, setup } from "../src/commands/devices";
 import { approve } from "../web/src/approve";
 import type { WebSettings } from "../web/src/store";
 import { enroll, recover, status, unlock } from "../web/src/vault";
@@ -49,7 +49,7 @@ describe("the dashboard", () => {
     await enroll(settings, "browser");
     await plant(c.generateKey());
     await expect(unlock(settings)).rejects.toThrow(AccountKeyChanged);
-    await expect(recover(settings, phrase)).rejects.toThrow(AccountKeyChanged);
+    await expect(recover(settings, phrase)).rejects.toThrow(/the phrase is right/);
     await plant(mac.accountKey);
     await recover(settings, phrase);
     expect((await unlock(settings)).accountKey).toEqual(mac.accountKey);
@@ -59,11 +59,22 @@ describe("the dashboard", () => {
     const { mac, phrase, settings, plant } = await browser();
     await recover(settings, phrase);
     expect((await unlock(settings)).accountKey).toEqual(mac.accountKey);
-    const other: WebSettings = { url: URL_ };
+    const other: WebSettings = { url: URL_ }; // a browser that never opened this vault
     await enroll(other, "browser");
     await plant(c.generateKey());
-    await expect(recover(other, phrase)).rejects.toThrow(AccountKeyChanged);
+    await expect(recover(other, phrase)).rejects.toThrow(/the phrase is right/);
     await expect(unlock(other)).rejects.toThrow(AccountKeyChanged);
+  });
+
+  it("knows each vault by its own key, and says when it was revoked", async () => {
+    const { fetch, mac, phrase, settings } = await browser();
+    await recover(settings, phrase);
+    expect(settings.known).toEqual({ [URL_]: c.accountAuthKeys(mac.accountKey).pub });
+    Object.assign(settings, { known: { ...settings.known, "https://second.convex.site": "another vault's key" } });
+    expect((await unlock(settings)).accountKey).toEqual(mac.accountKey);
+    expect(settings.known).toHaveProperty(["https://second.convex.site"], "another vault's key");
+    await revoke(await Session.open({ fetch }), settings.deviceId!);
+    expect(await status(settings)).toBe("revoked");
   });
 
   it("approves only the machine whose code was typed", async () => {

@@ -184,13 +184,15 @@ steps:
   not hidden, and it names the variables that have one. GitHub hides only what matches exactly, so
   a value your command encodes first still shows. Keep it a step of its own: its output is the values.
 - The action builds that commit with the dependency versions it pins, and runs no install scripts.
-  Elsewhere, check out a commit you trust, run `npm ci --ignore-scripts && npm run build` in it and
-  use `node dist/envtrove.mjs`. envtrove is not on npm: a plain `npx envtrove` would run whatever
-  someone publishes under that name.
+  In another CI system, check out a commit you trust, run `npm ci --include=dev --ignore-scripts`
+  and `npm run build` in it, and use `node dist/envtrove.mjs`. envtrove is not on npm: a plain
+  `npx envtrove` would run whatever someone publishes under that name.
 - `envtrove devices` lists the token with what it reads and when it was last used.
-  `envtrove revoke shop-deploy` ends it at once. If it leaked, rotate the values too. If the
-  database may have leaked with it, delete the project and import it again: that makes a new key,
-  and drops the history and the project's other tokens.
+  `envtrove revoke shop-deploy` ends it at once. If it leaked, rotate the values too.
+- If the database may have leaked with the token, give the project a new key. Save **each**
+  environment to a git-ignored file (`envtrove pull -e prod -o .env.prod`), delete the project,
+  upload each one again (`envtrove push -e prod -f .env.prod`) and remove the files. What you did not
+  save is gone, and so are the history and all of the project's tokens.
 - The vault's backend must be as new as this feature: run `npx convex deploy` from an up-to-date
   checkout first.
 

@@ -223,10 +223,11 @@ describe("vault end to end", () => {
       await plant(t, c.generateKey(), "pc");
       pc.use();
       await expect(Session.open({ fetch })).rejects.toThrow(/different account key/);
-      await expect(recoverSelf(phrase, { fetch })).rejects.toThrow(/different account key/);
-      await plant(t, s.accountKey, "pc");
+      await expect(recoverSelf(phrase, { fetch })).rejects.toThrow(/the phrase is right, but the vault holds another account key/);
+      // What the message says to do: join once more, and let the phrase approve it.
+      await enrollRequest({ url: URL_, name: "pc-2", fetch });
       await recoverSelf(phrase, { fetch });
-      await Session.open({ fetch });
+      expect((await Session.open({ fetch })).accountKey).toEqual(s.accountKey);
     });
 
     it("does not take the vault's word that a machine is approved when the phrase was asked for", async () => {
@@ -236,7 +237,7 @@ describe("vault end to end", () => {
       await enrollRequest({ url: URL_, name: "pc", fetch });
       await plant(t, c.generateKey(), "pc"); // while the person types 24 words
       await expect(recoverSelf(c.newRecoveryPhrase(), { fetch })).rejects.toThrow(/phrase does not match/);
-      await expect(recoverSelf(phrase, { fetch })).rejects.toThrow(/different account key/);
+      await expect(recoverSelf(phrase, { fetch })).rejects.toThrow(/the phrase is right, but the vault holds another account key/);
       await expect(Session.open({ fetch })).rejects.toThrow(/different account key/);
     });
   });

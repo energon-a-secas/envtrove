@@ -19,6 +19,21 @@ export function onboardingView(state: State, done: () => void): HTMLElement {
         h("p", { class: "hint" }, "If the system asked for the keychain, allow it and try again."),
         button("Try again", done),
       );
+    case "key-changed":
+      return h(
+        "div",
+        { class: "stack" },
+        h(
+          "section",
+          { class: "panel" },
+          h("h2", {}, "This vault's account key changed"),
+          h("p", {}, "The vault sent a different account key than the one this machine knows, so nothing was read or written."),
+          h("p", {}, "If you set the vault up again yourself, enter its new recovery phrase. If you did not, someone changed it on the deployment: enter the phrase you have, and it says whether this machine must be added again."),
+          h("p", { class: "meta" }, `Vault: ${state.url}`),
+          ...phraseFields("Check the phrase", done),
+        ),
+        joinForm(done, state.url, true),
+      );
     case "unreachable":
       return h(
         "section",
@@ -144,8 +159,6 @@ function showPhrase(phrase: string, done: () => void) {
 }
 
 function pending(state: State, done: () => void): HTMLElement {
-  const phrase = h("textarea", { rows: 2, autocomplete: "off", spellcheck: "false", "aria-label": "Recovery phrase" });
-  const err = h("p", { class: "error", role: "alert" });
   return h(
     "div",
     { class: "stack" },
@@ -165,18 +178,24 @@ function pending(state: State, done: () => void): HTMLElement {
       { class: "panel" },
       h("h3", {}, "No other machine at hand?"),
       h("p", { class: "hint" }, "Approve this one with the vault's recovery phrase."),
-      phrase,
-      button("Approve with the phrase", (b) => void busy(b, async () => {
-        err.textContent = "";
-        try {
-          await api.recover(phrase.value.trim());
-          phrase.value = "";
-          done();
-        } catch (e) {
-          err.textContent = errorText(e);
-        }
-      }), "small"),
-      err,
+      ...phraseFields("Approve with the phrase", done),
     ),
   );
+}
+
+/** The phrase, and what it does here. It also settles which account key is the vault's own. */
+function phraseFields(action: string, done: () => void): HTMLElement[] {
+  const phrase = h("textarea", { rows: 2, autocomplete: "off", spellcheck: "false", "aria-label": "Recovery phrase" });
+  const err = h("p", { class: "error", role: "alert" });
+  const go = button(action, (b) => void busy(b, async () => {
+    err.textContent = "";
+    try {
+      await api.recover(phrase.value.trim());
+      phrase.value = "";
+      done();
+    } catch (e) {
+      err.textContent = errorText(e);
+    }
+  }), "small");
+  return [phrase, go, err];
 }

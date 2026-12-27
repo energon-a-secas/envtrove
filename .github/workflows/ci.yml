@@ -39,6 +39,8 @@ jobs:
         os: [ubuntu-latest, macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
+    env:
+      NODE_ENV: production # as deploy jobs often have it; npm then leaves the build tools out unless told
     steps:
       - uses: actions/checkout@v4
         with:

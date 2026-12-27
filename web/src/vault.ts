@@ -21,6 +21,7 @@ export async function status(settings: WebSettings): Promise<"no-keys" | "pendin
     return me.status;
   } catch (e: any) {
     if (e?.status === 401 && /unknown device/.test(e.message)) return "no-keys";
+    if (e?.status === 403 && /revoked/.test(e.message)) return "revoked";
     throw e;
   }
 }
@@ -35,10 +36,16 @@ export async function enroll(settings: WebSettings, name: string): Promise<void>
   saveSettings(settings);
 }
 
+/** Kept for every vault this browser has opened, so changing vaults and coming back does not forget one. */
+function remember(settings: WebSettings, accountPub: string) {
+  settings.known = { ...settings.known, [settings.url]: accountPub };
+  saveSettings(settings);
+}
+
 export async function recover(settings: WebSettings, phrase: string) {
   await c.ready();
   const keys = (await loadKeys(settings.url))!;
-  await recoverWith(phrase, api(settings, keys), keys, settings.deviceId!, (accountPub) => saveSettings(Object.assign(settings, { accountPub })));
+  await recoverWith(phrase, api(settings, keys), keys, settings.deviceId!, (pub) => remember(settings, pub));
 }
 
 /** Unlocks: the account key is unwrapped into memory, never stored. */
@@ -49,7 +56,7 @@ export async function unlock(settings: WebSettings): Promise<Session> {
   const me = await a.get<{ accountWrap?: string }>("/v1/me");
   if (!me.accountWrap) throw new Error("this browser is not approved yet");
   const cfg = { url: settings.url, deviceId: settings.deviceId, deviceName: settings.deviceName, defaultEnv: "dev", root: [] };
-  const { accountKey, accountPub } = checkedAccountKey(keys, me.accountWrap, settings.accountPub);
-  if (!settings.accountPub) saveSettings(Object.assign(settings, { accountPub }));
+  const { accountKey, accountPub } = checkedAccountKey(keys, me.accountWrap, settings.known?.[settings.url]);
+  remember(settings, accountPub);
   return new Session(cfg, a, keys, accountKey);
 }

@@ -6,12 +6,12 @@ import os from "node:os";
 import path from "node:path";
 import { Api, ApiError, type Fetch } from "../core/api.js";
 import { configDir, cacheDir, expandPath } from "../core/paths.js";
-import { loadConfig, rootPaths, saveConfig, type Config } from "../core/config.js";
+import { knownAccount, loadConfig, rootPaths, saveConfig, type Config } from "../core/config.js";
 import * as c from "../core/crypto.js";
 import { readInventory, parseRemote } from "../core/inventory.js";
 import { keyAccount, keyStore } from "../core/keystore.js";
 import { findRepoRoot, resolveLink } from "../core/repo.js";
-import { Session, type Project } from "../core/session.js";
+import { AccountKeyChanged, checkedAccountKey, Session, type Project } from "../core/session.js";
 import { deviceCode, scopeLabel } from "../core/code.js";
 import { approve, enrollRequest, recoverSelf, revoke, setup, type DeviceRow } from "../commands/devices.js";
 import { findFiles, tidy } from "../commands/files.js";
@@ -143,6 +143,16 @@ function reviewedValues(args: Args): Map<string, string> {
   return new Map(names.map(name => [name, values.get(name)!]));
 }
 
+/** Whether the vault sent another account key than the one this machine knows. Any other trouble is left to the operation that meets it. */
+function keyChanged(keys: c.DeviceKeys, accountWrap: string, url: string): boolean {
+  try {
+    checkedAccountKey(keys, accountWrap, knownAccount(url));
+    return false;
+  } catch (e) {
+    return e instanceof AccountKeyChanged;
+  }
+}
+
 // ---- operations ----
 
 export const ops: Record<string, Op> = {
@@ -171,8 +181,8 @@ export const ops: Record<string, Op> = {
     if (!keys) return { ...base, status: "no-keys" };
     const code = deviceCode(keys);
     try {
-      const me = await new Api(cfg.url, { deviceId: cfg.deviceId, signSec: keys.signSec }, ctx.fetch).get<{ status: string }>("/v1/me");
-      return { ...base, code, status: me.status };
+      const me = await new Api(cfg.url, { deviceId: cfg.deviceId, signSec: keys.signSec }, ctx.fetch).get<{ status: string; accountWrap?: string }>("/v1/me");
+      return { ...base, code, status: me.accountWrap && keyChanged(keys, me.accountWrap, cfg.url) ? "key-changed" : me.status };
     } catch (e) {
       if (e instanceof ApiError && e.status === 403 && /revoked/.test(e.message)) return { ...base, code, status: "revoked" };
       if (e instanceof ApiError && e.status === 401 && /unknown device/.test(e.message)) return { ...base, code, status: "unknown" };

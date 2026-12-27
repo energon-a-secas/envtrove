@@ -218,6 +218,35 @@ describe("bridge operations", () => {
     for (const v of [SECRET, SECRET2]) expect(all).not.toContain(v);
   });
 
+  it("tells a vault that was set up again from one that is unchanged, and settles it with the phrase", async () => {
+    const { t, fetch } = backend();
+    const op = (name: string, args: Record<string, unknown> = {}) => handle({ op: name, args }, { fetch }) as Promise<any>;
+    const mac = machine("bridge-first");
+    const pc = machine("bridge-second");
+    const again = async () => {
+      mac.use();
+      const { phrase } = (await op("setup", { url: URL_, bootstrapToken: BOOTSTRAP, name: "mac", replace: true })).data;
+      pc.use();
+      const { code } = (await op("enroll", { url: URL_, name: "pc", replace: true })).data;
+      mac.use();
+      expect(await op("approve", { code })).toMatchObject({ ok: true });
+      pc.use();
+      return phrase as string;
+    };
+    await again();
+    expect((await op("projects")).ok).toBe(true);
+    expect((await op("state")).data.status).toBe("active");
+    await t.run(async (ctx) => {
+      for (const tb of ["account", "devices"] as const) for (const r of await ctx.db.query(tb).collect()) await ctx.db.delete(r._id);
+    });
+    const phrase = await again(); // approved, but by a vault with another account key
+    expect((await op("state")).data.status).toBe("key-changed");
+    expect(await op("projects")).toMatchObject({ ok: false, error: expect.stringMatching(/different account key/) });
+    expect(await op("recover", { phrase })).toMatchObject({ ok: true });
+    expect((await op("state")).data.status).toBe("active");
+    expect((await op("projects")).ok).toBe(true);
+  });
+
   it("keeps the sync tokens out of reach of a delete", async () => {
     const { fetch } = backend();
     machine("bridge-tokens").use();

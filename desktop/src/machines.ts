@@ -59,9 +59,12 @@ export function machinesView(): HTMLElement {
                         ? `${d.name} is still waiting for approval and never had the vault's key.`
                         : `${d.name} can no longer read or change the vault. Values it already pulled stay on that machine; rotate the important ones.`;
                     if (!(await confirmBox(`Revoke ${d.name}?`, text, "Revoke", true))) return;
-                    await api.revoke(d.id);
-                    toast(`Revoked ${d.name}.`);
-                    await load();
+                    try {
+                      await api.revoke(d.id);
+                      toast(`Revoked ${d.name}.`);
+                    } finally {
+                      await load(); // also when it was revoked elsewhere, so the row says so
+                    }
                   }), "small danger", { "aria-label": `Revoke ${d.name}` })
                 : null,
             ),

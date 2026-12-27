@@ -64,7 +64,7 @@ function connectForm() {
       let u: URL;
       try { u = new URL(url.value); } catch { return toast("Enter a valid vault URL.", "error"); }
       if (u.protocol !== "https:" && u.hostname !== "localhost") return toast("The vault URL must be https.", "error");
-      settings = { ...(u.origin === settings.url ? settings : {}), url: u.origin, clerkKey: clerk.value.trim() || undefined };
+      settings = { ...(u.origin === settings.url ? settings : { known: settings.known }), url: u.origin, clerkKey: clerk.value.trim() || undefined };
       saveSettings(settings);
       void route();
     } },
@@ -91,15 +91,20 @@ async function route() {
     if (session) return main(currentTab());
     const st = await status(settings);
     if (st === "no-keys") return enrollScreen();
-    if (st === "revoked") return screen("This browser was revoked", h("button", { type: "button", onClick: async () => { await forgetKeys(settings.url); delete settings.deviceId; saveSettings(settings); void route(); } }, "Forget it and enroll again"));
+    if (st === "revoked") return screen("This browser was revoked", enrollAgain());
     if (st === "pending") return pendingScreen();
     session = await unlock(settings);
     armIdle();
     return main(currentTab());
   } catch (e) {
-    if (e instanceof AccountKeyChanged) return screen("This vault's account key changed", h("p", { class: "error" }, "The vault sent a different account key than the one this browser knows, so nothing was read or written. If you did not set the vault up again yourself, someone changed it on the deployment. If you did, enter its new recovery phrase."), phraseForm("Check it with the recovery phrase", "Check the phrase"));
+    if (e instanceof AccountKeyChanged) return screen("This vault's account key changed", h("p", { class: "error" }, "The vault sent a different account key than the one this browser knows, so nothing was read or written. If you set the vault up again yourself, enter its new recovery phrase. If you did not, someone changed it on the deployment: enroll this browser again and approve it with the phrase you have."), phraseForm("Check it with the recovery phrase", "Check the phrase"), enrollAgain());
     screen("Something went wrong", h("p", { class: "error" }, (e as Error).message), h("button", { type: "button", onClick: () => route() }, "Retry"), h("button", { type: "button", class: "link", onClick: connectForm }, "Change vault"));
   }
+}
+
+/** New device keys for this browser. What it knows about the vault's account key stays. */
+function enrollAgain() {
+  return h("button", { type: "button", onClick: async () => { await forgetKeys(settings.url); delete settings.deviceId; saveSettings(settings); void route(); } }, "Forget it and enroll again");
 }
 
 function enrollScreen() {
