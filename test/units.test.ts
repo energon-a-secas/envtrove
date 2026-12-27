@@ -7,6 +7,7 @@ import { parseDotenv, serializeDotenv } from "../src/core/dotenv";
 import { parseSchema, parseExample } from "../src/scan/schema";
 import { scanCode, scanDeployConfig } from "../src/scan/code";
 import { findLeaks } from "../src/commands/guard";
+import { Api } from "../src/core/api";
 import * as c from "../src/core/crypto";
 import { expandPath, isInside } from "../src/core/paths";
 import { gitState } from "../src/core/repo";
@@ -155,5 +156,24 @@ describe("gitState", () => {
     } finally {
       process.env.PATH = PATH;
     }
+  });
+});
+
+describe("vault errors", () => {
+  const api = (res: () => Response) => new Api("https://vault.convex.site/", undefined, async () => res());
+
+  it("says the vault needs a deploy when it does not know a route", async () => {
+    const old = api(() => new Response("No matching routes found", { status: 404 }));
+    await expect(old.post("/v1/projects/delete", {})).rejects.toMatchObject({
+      status: 404,
+      message: expect.stringMatching(/^https:\/\/vault\.convex\.site has no POST \/v1\/projects\/delete\..*npx convex deploy/),
+    });
+    // The query holds names and ids, which the message has no use for.
+    await expect(old.get("/v1/secrets?projectId=p&env=dev")).rejects.toThrow(/has no GET \/v1\/secrets\. /);
+  });
+
+  it("keeps the vault's own words when it has some", async () => {
+    await expect(api(() => Response.json({ error: "no such project" }, { status: 404 })).get("/v1/envs")).rejects.toThrow(/^no such project$/);
+    await expect(api(() => new Response("", { status: 500 })).get("/v1/me")).rejects.toThrow(/^HTTP 500$/);
   });
 });

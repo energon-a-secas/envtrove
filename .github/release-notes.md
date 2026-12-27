@@ -30,6 +30,7 @@ Want the command line instead? The `envtrove` CLI installs with npm (Node 20 or 
 - Finds, searches and tidies the `.env` files on this machine.
 - Lists your machines, approves new ones and revokes old ones.
 - Shows a variable's history as fingerprints and restores an earlier version.
+- Deletes a project with its values and history, after you type its name.
 
 Values are encrypted on your machine; the vault only ever stores ciphertext. The app talks only to the vault URL you configure and, to check for updates, to GitHub. No telemetry.
 

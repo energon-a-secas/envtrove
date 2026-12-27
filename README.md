@@ -124,8 +124,8 @@ What a repo needs is read in this order: `.env.schema` (Varlock decorators `@req
 ## Dashboard
 
 The [vault dashboard](https://energon-a-secas.github.io/envtrove/dashboard/) shows every
-machine's view, searches every `.env` the CLI has indexed, reveals, edits and restores values, and
-approves or revokes devices. It decrypts in the browser; the vault still sees only ciphertext.
+machine's view, searches every `.env` the CLI has indexed, reveals, edits and restores values,
+deletes projects, and approves or revokes devices. It decrypts in the browser; the vault still sees only ciphertext.
 
 The browser is a device like any other: it makes its own keys (kept in this browser's
 IndexedDB, so anyone who can read the profile can copy them; see Clerk below), asks to enroll, and is approved with `envtrove approve <code>` or the recovery
@@ -169,7 +169,8 @@ What it does:
   again after 30 seconds); Copy puts it on the clipboard, marked to stay out of clipboard history,
   and clears it after 45 seconds. Set and delete variables, see a variable's history as
   fingerprints and restore an earlier version, and pull a `.env` into a folder you pick (owner-only
-  file, refused when git tracks it, a warning when git does not ignore it).
+  file, refused when git tracks it, a warning when git does not ignore it). **Delete project**
+  shows what the project holds and asks for its name; its values and history are gone for good.
 - **Files.** Enter a folder path, browse to one, or choose a saved path. Under **Scan options &
   saved paths**, choose how deep to search and use **Check issues** to flag Git exposure and
   conflicting values. Scans recognize dotenv assignments in files such as `.env.local`,

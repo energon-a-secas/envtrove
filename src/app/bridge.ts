@@ -214,6 +214,23 @@ export const ops: Record<string, Op> = {
     return s.envs(await projectById(s, str(args, "projectId")));
   },
 
+  /** What a delete would remove: how many variables each environment holds. Nothing is decrypted. */
+  async projectContents(args, ctx) {
+    const s = await open(ctx);
+    return s.contents(await projectById(s, str(args, "projectId")));
+  },
+
+  /** `envtrove projects delete`. `confirm` is the workspace/name the person typed, checked here as well as in the dialog. */
+  async deleteProject(args, ctx) {
+    const s = await open(ctx);
+    const p = await projectById(s, str(args, "projectId"));
+    const label = `${p.workspace}/${p.name}`;
+    // The app does not list this one, so nobody can have picked it there.
+    if (INTEGRATIONS(p)) throw new BridgeError("bad-request", `${label} holds the sync tokens; delete it with the command-line tool`);
+    if (str(args, "confirm") !== label) throw new BridgeError("bad-request", `type ${label} to confirm`);
+    return { label, removed: await s.deleteProject(p) };
+  },
+
   /** Names, versions and dates. Values are decrypted (which checks them) and dropped. */
   async variables(args, ctx) {
     const s = await open(ctx);

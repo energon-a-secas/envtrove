@@ -72,6 +72,7 @@ export function vaultView(ctx: Ctx): HTMLElement {
         { class: "row" },
         button("Set variable", () => setDialog(p, current)),
         button("Pull to a folder...", () => pullDialog(p, envs.length ? envs : [current], current), "small"),
+        button("Delete project...", () => deleteDialog(p), "small danger"),
       );
       const content = h("div");
       const search = filters(vars.map(v => v.name), "Search credentials", matches => {
@@ -196,6 +197,40 @@ export function vaultView(ctx: Ctx): HTMLElement {
                 }), "small"),
           ]),
       );
+    });
+  }
+
+  /** Deleting a project erases its history too, so the person types its name, as in the CLI. */
+  function deleteDialog(p: Project) {
+    const label = `${p.workspace}/${p.name}`;
+    const holds = h("div", { role: "status" });
+    const typed = h("input", { autocomplete: "off", spellcheck: "false", placeholder: label });
+    const err = h("p", { class: "error", role: "alert" });
+    const del = button("Delete for good", (b) => void busy(b, async () => {
+      err.textContent = "";
+      try {
+        const r = await api.deleteProject(p.projectId, typed.value.trim());
+        d.close();
+        toast(`Deleted ${r.label} (${r.removed} stored version(s)).`);
+        selected = null;
+        await loadProjects();
+      } catch (e) {
+        err.textContent = errorText(e);
+      }
+    }), "danger", { disabled: true });
+    typed.addEventListener("input", () => (del.disabled = typed.value.trim() !== label));
+    const d = modal(`Delete ${label}?`, [
+      h("p", {}, "This removes every environment, value and past version of this project from the vault, for every machine. It cannot be undone. Local .env files are not touched."),
+      holds,
+      field(`Type ${label} to confirm`, typed),
+      err,
+    ], (close) => [button("Cancel", close, "small"), del]);
+    typed.focus();
+    void fill(holds, async () => {
+      const rows = await api.projectContents(p.projectId);
+      return rows.length
+        ? h("ul", {}, ...rows.map((r) => h("li", {}, h("code", {}, r.env), `: ${r.variables} variable(s)`)))
+        : h("p", { class: "meta" }, "No variables stored.");
     });
   }
 

@@ -18,7 +18,7 @@ use crate::updates;
 
 /// Operations the UI may run through `vault`. `reveal` is deliberately absent.
 const OPS: &[&str] = &[
-    "info", "state", "setup", "enroll", "recover", "projects", "envs", "variables", "set", "unset", "history", "restore",
+    "info", "state", "setup", "enroll", "recover", "projects", "projectContents", "deleteProject", "envs", "variables", "set", "unset", "history", "restore",
     "linkFor", "pull", "rootsAdd", "rootsRemove", "find", "lastScan", "library", "importFile", "search", "tidy", "devices", "approve", "revoke", "machines",
 ];
 
@@ -228,6 +228,7 @@ mod tests {
     fn reveal_is_not_a_vault_operation() {
         assert!(!allowed("reveal"));
         assert!(allowed("projects"));
+        assert!(allowed("deleteProject"));
         assert!(!allowed("__proto__"));
     }
 

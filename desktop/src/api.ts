@@ -73,6 +73,8 @@ export const api = {
   recover: (phrase: string) => vault<object>("recover", { phrase }),
 
   projects: () => vault<Project[]>("projects"),
+  projectContents: (projectId: string) => vault<{ env: string; variables: number }[]>("projectContents", { projectId }),
+  deleteProject: (projectId: string, confirm: string) => vault<{ label: string; removed: number }>("deleteProject", { projectId, confirm }),
   envs: (projectId: string) => vault<string[]>("envs", { projectId }),
   variables: (projectId: string, env: string) => vault<Variable[]>("variables", { projectId, env }),
   set: (a: { projectId?: string; workspace?: string; project?: string; env: string; name: string; value: string }) =>
