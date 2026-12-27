@@ -92,13 +92,14 @@ async function open(ctx: BridgeContext): Promise<Session> {
   }
 }
 
-/** Find and tidy report to the vault when the machine is enrolled, like the CLI; offline otherwise. */
+/** Find and tidy report to the vault when the machine is enrolled, like the CLI; offline otherwise. A changed account key is not "offline": the person asked to share and has to know. */
 async function maybeOpen(ctx: BridgeContext, offline: boolean): Promise<Session | undefined> {
   const cfg = loadConfig();
   if (offline || !cfg.url || !cfg.deviceId) return undefined;
   try {
     return await Session.open({ cfg, fetch: ctx.fetch });
-  } catch {
+  } catch (e) {
+    if (e instanceof AccountKeyChanged) throw e;
     return undefined;
   }
 }
@@ -470,9 +471,11 @@ function refuseIfEnrolled(args: Args) {
     throw new BridgeError("bad-request", `this machine is already set up for ${cfg.url}; pass replace to start over`);
 }
 
-/** Known failures become codes the app can act on; the message is kept as the CLI words it. */
+/** Known failures become codes the app can act on; the message is kept as the CLI words it, unless it names a command. */
 function classify(e: unknown): { error: string; code?: ErrorCode } {
   if (e instanceof BridgeError) return { error: e.message, code: e.code };
+  if (e instanceof AccountKeyChanged)
+    return { error: "the vault sent a different account key than the one this machine knows, so nothing was read or written. The Vault tab says what to do", code: "key-changed" };
   const msg = e instanceof Error ? e.message : String(e);
   if (e instanceof ApiError) return { error: `vault: ${msg}`, code: e.status === 0 ? "unreachable" : "vault-error" };
   if (/is not git-ignored/.test(msg)) return { error: msg, code: "not-ignored" };

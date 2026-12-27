@@ -2,7 +2,7 @@ import { ready } from "../../src/core/crypto";
 import { AccountKeyChanged, type Session } from "../../src/core/session";
 import { loadClerk } from "./clerk";
 import { h, toast } from "./dom";
-import { forgetKeys, loadSettings, saveSettings, type WebSettings } from "./store";
+import { forgetKeys, loadSettings, saveSettings, withSavedDevice, type WebSettings } from "./store";
 import { enroll, recover, status, unlock } from "./vault";
 import { auditView, devicesView, machinesView, projectsView, searchView } from "./views";
 
@@ -64,7 +64,7 @@ function connectForm() {
       let u: URL;
       try { u = new URL(url.value); } catch { return toast("Enter a valid vault URL.", "error"); }
       if (u.protocol !== "https:" && u.hostname !== "localhost") return toast("The vault URL must be https.", "error");
-      settings = { ...(u.origin === settings.url ? settings : { known: settings.known }), url: u.origin, clerkKey: clerk.value.trim() || undefined };
+      settings = withSavedDevice({ ...(u.origin === settings.url ? settings : {}), url: u.origin, clerkKey: clerk.value.trim() || undefined });
       saveSettings(settings);
       void route();
     } },
@@ -89,6 +89,7 @@ async function route() {
       clerk.addListener?.(({ user }: any) => !user && session && lock("Signed out."));
     }
     if (session) return main(currentTab());
+    settings = withSavedDevice(settings);
     const st = await status(settings);
     if (st === "no-keys") return enrollScreen();
     if (st === "revoked") return screen("This browser was revoked", enrollAgain());

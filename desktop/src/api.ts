@@ -11,12 +11,17 @@ export class AppError extends Error {
   }
 }
 
+let onKeyChanged = () => {};
+/** `fn` runs when an operation finds that the vault's account key changed since the state was read. */
+export const whenKeyChanged = (fn: () => void) => void (onKeyChanged = fn);
+
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   try {
     return await invoke<T>(cmd, args);
   } catch (e) {
     if (e && typeof e === "object" && "message" in e) {
       const err = e as { message: unknown; code?: unknown };
+      if (err.code === "key-changed") onKeyChanged();
       throw new AppError(String(err.message), typeof err.code === "string" ? err.code : undefined);
     }
     throw new AppError(String(e));

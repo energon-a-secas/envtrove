@@ -37,7 +37,8 @@ export type Result = { t: "result"; ok: true; data: unknown } | { t: "result"; o
 
 /** Error kinds the app reacts to; everything else is shown as the message. */
 /** vault-error: the vault answered, with an error (a deleted deployment, a server fault). */
-export type ErrorCode = "not-ignored" | "tracked" | "unreachable" | "vault-error" | "not-set-up" | "not-approved" | "bad-request";
+/** key-changed: it sent another account key than the one this machine knows. */
+export type ErrorCode = "not-ignored" | "tracked" | "unreachable" | "vault-error" | "key-changed" | "not-set-up" | "not-approved" | "bad-request";
 
 export class BridgeError extends Error {
   constructor(public code: ErrorCode, message: string) {

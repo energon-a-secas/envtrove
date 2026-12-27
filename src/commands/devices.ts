@@ -94,7 +94,7 @@ export async function revoke(s: Session, codeOrId: string) {
   const live = all.filter((x) => x.status !== "revoked");
   if (live.length > 1) throw new Error(`${live.length} devices are called ${codeOrId}; revoke by the code \`envtrove devices\` shows`);
   const d = live[0];
-  if (!d) throw new Error(all.length ? `${codeOrId} is already revoked` : `no device matches ${codeOrId}`);
+  if (!d) throw new Error(all.length ? `${all[0].name} (${deviceCode(all[0])}) is already revoked` : `no device matches ${codeOrId}`);
   await s.api.post("/v1/devices/revoke", { deviceId: d.id, authSig: c.sign(c.accountAuthKeys(s.accountKey).sec, revokeString(d.id)) });
   return d;
 }

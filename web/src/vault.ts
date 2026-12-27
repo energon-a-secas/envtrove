@@ -4,7 +4,7 @@ import { Api } from "../../src/core/api";
 import * as c from "../../src/core/crypto";
 import { Session, checkedAccountKey, recoverWith } from "../../src/core/session";
 import { clerkToken } from "./clerk";
-import { loadKeys, saveKeys, saveSettings, type WebSettings } from "./store";
+import { knownAccount, loadKeys, rememberAccount, saveKeys, saveSettings, type WebSettings } from "./store";
 
 export function api(settings: WebSettings, keys?: c.DeviceKeys): Api {
   const bearer = settings.clerkKey ? clerkToken : undefined;
@@ -36,16 +36,10 @@ export async function enroll(settings: WebSettings, name: string): Promise<void>
   saveSettings(settings);
 }
 
-/** Kept for every vault this browser has opened, so changing vaults and coming back does not forget one. */
-function remember(settings: WebSettings, accountPub: string) {
-  settings.known = { ...settings.known, [settings.url]: accountPub };
-  saveSettings(settings);
-}
-
 export async function recover(settings: WebSettings, phrase: string) {
   await c.ready();
   const keys = (await loadKeys(settings.url))!;
-  await recoverWith(phrase, api(settings, keys), keys, settings.deviceId!, (pub) => remember(settings, pub));
+  await recoverWith(phrase, api(settings, keys), keys, settings.deviceId!, (pub) => rememberAccount(settings.url, pub));
 }
 
 /** Unlocks: the account key is unwrapped into memory, never stored. */
@@ -56,7 +50,7 @@ export async function unlock(settings: WebSettings): Promise<Session> {
   const me = await a.get<{ accountWrap?: string }>("/v1/me");
   if (!me.accountWrap) throw new Error("this browser is not approved yet");
   const cfg = { url: settings.url, deviceId: settings.deviceId, deviceName: settings.deviceName, defaultEnv: "dev", root: [] };
-  const { accountKey, accountPub } = checkedAccountKey(keys, me.accountWrap, settings.known?.[settings.url]);
-  remember(settings, accountPub);
+  const { accountKey, accountPub } = checkedAccountKey(keys, me.accountWrap, knownAccount(settings.url));
+  rememberAccount(settings.url, accountPub);
   return new Session(cfg, a, keys, accountKey);
 }

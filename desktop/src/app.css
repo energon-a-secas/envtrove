@@ -235,7 +235,6 @@ dialog p { white-space: pre-line; }
   .switch { gap:12px; }
   .options { padding-inline:16px; }
   .tabs button,.tabs button.tour { font-size:11px; overflow-wrap:anywhere; }
-  .toast { max-width:94%; width:max-content; overflow-wrap:anywhere; z-index:6; }
 }
 @media(max-width:540px) {
   .tabs { grid-template-columns:repeat(3,1fr); }

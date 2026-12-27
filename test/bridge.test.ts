@@ -157,6 +157,7 @@ describe("bridge operations", () => {
     a.use();
     expect(await call("revoke", { id: devs.find((d: any) => d.current).id })).toMatchObject({ ok: false, code: "bad-request" });
     expect(await ok("revoke", { id: req.deviceId })).toEqual({ name: "pc" });
+    expect(await call("revoke", { id: req.deviceId })).toEqual({ ok: false, error: `pc (${req.code}) is already revoked` });
     b.use();
     expect(await ok("state")).toMatchObject({ status: "revoked" });
 
@@ -241,7 +242,11 @@ describe("bridge operations", () => {
     });
     const phrase = await again(); // approved, but by a vault with another account key
     expect((await op("state")).data.status).toBe("key-changed");
-    expect(await op("projects")).toMatchObject({ ok: false, error: expect.stringMatching(/different account key/) });
+    // The app moves to the recovery screen on this code, whichever operation meets it first.
+    const scan = { paths: [pc.home], maxDepth: 0 };
+    for (const [name, args] of [["projects"], ["devices"], ["machines"], ["find", scan], ["tidy", scan]] as const)
+      expect(await op(name, args)).toEqual({ ok: false, code: "key-changed", error: expect.stringMatching(/different account key.*Vault tab/) });
+    expect(await op("find", { ...scan, offline: true })).toMatchObject({ ok: true, data: { reported: false } });
     expect(await op("recover", { phrase })).toMatchObject({ ok: true });
     expect((await op("state")).data.status).toBe("active");
     expect((await op("projects")).ok).toBe(true);

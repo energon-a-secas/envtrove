@@ -2,7 +2,7 @@
 // app's settings. Everything goes through ./api; nothing here stores a value.
 import { libraryView } from "./library";
 import { CircleHelp, HardDrive, Vault, FolderSearch, Monitor, Settings2, Layers, RefreshCw } from "lucide";
-import { api, type AppInfo, type EngineInfo, type State, type UpdateInfo } from "./api";
+import { api, whenKeyChanged, type AppInfo, type EngineInfo, type State, type UpdateInfo } from "./api";
 import { filesView } from "./files";
 import { machinesView } from "./machines";
 import { onboardingView } from "./onboarding";
@@ -81,7 +81,7 @@ function show(tab: Tab, projectId?: string, env?: string) {
   if (tab === "library") view = libraryView(() => show("files"), projectId);
   else if (tab === "files") view = discovery ??= filesView({ openLibrary: path => show("library", path), state: s, engine: app.engine, reloadEngine, openVault: (id, e) => show("vault", id, e) });
   else if (tab === "settings" && app.info) view = settingsView({ info: app.info, engine: app.engine, state: s, checkNow: checkUpdates });
-  else if (tab === "machines") view = s.status === "active" ? machinesView() : h("section", { class: "panel" }, h("h2", {}, "Connect a vault to see machines"), h("p", {}, "Approve devices and review which projects need attention across your machines."), button("Connect vault", () => show("vault")));
+  else if (tab === "machines") view = s.status === "active" ? machinesView() : s.status === "key-changed" ? h("section", { class: "panel" }, h("h2", {}, "This vault's account key changed"), h("p", {}, "Nothing is read or written until you check it with the recovery phrase."), button("Check it in the Vault tab", () => show("vault"))) : h("section", { class: "panel" }, h("h2", {}, "Connect a vault to see machines"), h("p", {}, "Approve devices and review which projects need attention across your machines."), button("Connect vault", () => show("vault")));
   else if (tab === "vault") view = s.status === "active" ? vaultView({ projectId, env, discover: () => show("files"), defaultEnv: app.engine?.defaultEnv ?? "dev" }) : onboardingView(s, () => void refresh());
   else view = h("p", { class: "loading" }, "Loading...");
   const title = { library: "Local library", files: "File discovery", vault: "Credential vault", machines: "Machines", settings: "Settings" };
@@ -101,6 +101,14 @@ async function reloadEngine(): Promise<EngineInfo | null> {
   }
   return app.engine;
 }
+
+// Any operation can be the first to see it. The Files tab stays as it is: it works without the vault.
+whenKeyChanged(() => {
+  if (app.state.status !== "active") return;
+  app.state = { ...app.state, status: "key-changed" };
+  if (app.tab === "vault" || app.tab === "machines") show(app.tab);
+  else renderNav();
+});
 
 let started = false;
 async function refresh() {
