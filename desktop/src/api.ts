@@ -56,7 +56,7 @@ export interface FindResult { scope: string; starts: string[]; reported: boolean
 export interface SearchResult { source: "local" | "all-machines"; indexedAt: number | null; rows: { name: string; file: string; machine?: string }[] }
 export interface Finding { kind: string; severity: "error" | "warn" | "info"; message: string; files: string[] }
 export interface TidyResult { scope: string; starts: string[]; reported: boolean; files: number; findings: Finding[] }
-export interface Device { id: string; code: string; name: string; kind: string; status: string; createdAt: number; lastSeenAt: number | null; current: boolean }
+export interface Device { id: string; code: string; name: string; kind: string; reads: string | null; status: string; createdAt: number; lastSeenAt: number | null; current: boolean }
 export interface MachineGaps { device: string; reportedAt: number; repos: number; envFiles: number; gaps: string[] }
 export interface Settings { checkUpdates: boolean }
 export interface AppInfo { version: string; os: string; arch: string; logsDir: string | null; updatesConfigured: boolean; settings: Settings }

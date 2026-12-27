@@ -12,8 +12,8 @@ import { readInventory, parseRemote } from "../core/inventory.js";
 import { keyAccount, keyStore } from "../core/keystore.js";
 import { findRepoRoot, resolveLink } from "../core/repo.js";
 import { Session, type Project } from "../core/session.js";
-import { deviceCode } from "../core/code.js";
-import { approve, enrollRequest, recoverSelf, revoke, setup } from "../commands/devices.js";
+import { deviceCode, scopeLabel } from "../core/code.js";
+import { approve, enrollRequest, recoverSelf, revoke, setup, type DeviceRow } from "../commands/devices.js";
 import { findFiles, tidy } from "../commands/files.js";
 import { pull } from "../commands/secrets.js";
 import { localLibrary } from "./library.js";
@@ -110,8 +110,6 @@ async function projectById(s: Session, projectId: string): Promise<Project> {
 }
 
 const INTEGRATIONS = (p: Project) => p.workspace === "envtrove" && p.name === "integrations";
-
-type DeviceRow = { id: string; name: string; kind?: string; status: string; signPub: string; boxPub: string; createdAt: number; lastSeenAt: number | null };
 
 function reviewedValues(args: Args): Map<string, string> {
   const source = str(args, "path");
@@ -415,6 +413,7 @@ export const ops: Record<string, Op> = {
       code: deviceCode(d),
       name: d.name,
       kind: d.kind ?? "cli",
+      reads: scopeLabel(d),
       status: d.status,
       createdAt: d.createdAt,
       lastSeenAt: d.lastSeenAt,

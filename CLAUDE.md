@@ -15,6 +15,9 @@ setup and the security model are in `README.md`; read its "Security model" befor
   wire format.** Changing them breaks every enrolled machine and every stored ciphertext.
 - **All public functions are HTTP actions in `convex/http.ts`;** everything in `convex/vault.ts`
   is internal. A public `query` or `mutation` would bypass the device signature.
+- **A CI token is refused everywhere by default.** `signed()` in `convex/http.ts` turns
+  `kind: "ci"` away from every route not marked `ci: true`, and the one that is takes its scope
+  from the token's own row, never from the request. `test/ci.test.ts` walks every route.
 - **`convex/_generated/` is the typed output of `npx convex dev`;** commit it when the functions
   change. `npx convex dev` also appends a Convex block to this file and writes `AGENTS.md`; drop both.
 - **`CLERK_JWT_ISSUER_DOMAIN` must exist on every deployment** (empty keeps Clerk off): Convex

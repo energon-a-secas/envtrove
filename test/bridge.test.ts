@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { handle } from "../src/app/bridge";
 import { RelayStore, parseKeys } from "../src/app/relay";
 import { generateDeviceKeys, ready } from "../src/core/crypto";
+import { create as createCiToken } from "../src/commands/ci";
 import { saveConfig } from "../src/core/config";
 import { Session } from "../src/core/session";
 import { BOOTSTRAP, URL_, backend, dumpDb, gitRepo, machine } from "./helpers";
@@ -158,6 +159,15 @@ describe("bridge operations", () => {
     expect(await ok("revoke", { id: req.deviceId })).toEqual({ name: "pc" });
     b.use();
     expect(await ok("state")).toMatchObject({ status: "revoked" });
+
+    // A CI token shows as what it can read, and never as the token itself.
+    a.use();
+    const ciToken = await createCiToken(await Session.open({ fetch }), "deploy", { workspace: "personal", projectName: "shop", env: "dev" });
+    const ci = (await ok("devices")).find((d: any) => d.name === "deploy");
+    expect(ci).toMatchObject({ kind: "ci", status: "active", reads: "personal/shop [dev]", current: false });
+    expect(devs.find((d: any) => d.current).reads).toBeNull();
+    expect(results.join("\n")).not.toContain(ciToken);
+    expect(await ok("revoke", { id: ci.id })).toEqual({ name: "deploy" });
 
     // Find, search and tidy report names to the vault and never values.
     a.use();

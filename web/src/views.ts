@@ -3,7 +3,7 @@ import type { Session, Project } from "../../src/core/session";
 import { parseRemote } from "../../src/core/inventory";
 import { searchIndex } from "../../src/scan/search";
 import { ago, h, table, toast } from "./dom";
-import { deviceCode } from "../../src/core/code";
+import { deviceCode, scopeLabel, type Scope } from "../../src/core/code";
 import * as c from "../../src/core/crypto";
 import { revokeString } from "../../convex/lib/protocol";
 
@@ -267,7 +267,7 @@ async function historyOf(s: Session, p: Project, env: string, name: string, into
 }
 
 export async function devicesView(s: Session, refresh: () => void): Promise<HTMLElement> {
-  const rows = await s.api.get<{ id: string; name: string; kind: string; status: string; signPub: string; boxPub: string; lastSeenAt: number | null }[]>("/v1/devices");
+  const rows = await s.api.get<{ id: string; name: string; kind: string; status: string; signPub: string; boxPub: string; lastSeenAt: number | null; scope?: Scope }[]>("/v1/devices");
   const approveIn = h("input", { size: "24", placeholder: "3F9A-12BC-77D0-4E1B", "aria-label": "Code shown by the new machine" });
   const approveBtn = h("button", { type: "button", onClick: async () => {
     const { approve } = await import("./approve");
@@ -287,11 +287,11 @@ export async function devicesView(s: Session, refresh: () => void): Promise<HTML
       rows.map((d) => [
         h("code", {}, deviceCode(d)),
         d.name + (d.id === s.cfg.deviceId ? " (this browser)" : ""),
-        d.kind,
+        d.scope ? `ci · ${scopeLabel(d)}` : d.kind,
         d.status,
         d.lastSeenAt ? ago(d.lastSeenAt) : "never",
         d.status === "revoked" || d.id === s.cfg.deviceId ? "" : h("button", { type: "button", class: "small danger", onClick: async () => {
-          if (!confirm(`Revoke ${d.name}? It held the account key, so rotate what it could read.`)) return;
+          if (!confirm(d.scope ? `Revoke ${d.name}? CI jobs that use this token stop working. If it leaked, rotate the values of ${scopeLabel(d)}.` : `Revoke ${d.name}? It held the account key, so rotate what it could read.`)) return;
           await s.api.post("/v1/devices/revoke", { deviceId: d.id, authSig: c.sign(c.accountAuthKeys(s.accountKey).sec, revokeString(d.id)) });
           toast(`Revoked ${d.name}.`);
           refresh();

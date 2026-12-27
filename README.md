@@ -26,6 +26,8 @@ server with the values.
 - **Deploy.** `envtrove sync` pushes a vault environment to a Netlify site, GitHub Actions secrets, a
   Vercel project, a Cloudflare Worker or a Convex deployment. The tokens live in the vault too.
   See [Sync to a host](#sync-to-a-host).
+- **Use it in CI.** `envtrove ci create` makes a token that reads one environment of one project
+  and can do nothing else. See [Use it in CI](#use-it-in-ci).
 - **Leak guard.** `envtrove hook install` adds a pre-commit hook that blocks a commit containing
   any of the repo's real secret values, not only values that look like keys.
 - **History.** Every write is a version; `envtrove history` and `envtrove restore` undo mistakes.
@@ -40,7 +42,7 @@ same engine. The command-line tool needs Node 20 or newer.
 
 ```bash
 git clone https://github.com/energon-a-secas/envtrove && cd envtrove
-npm install && npm run build && npm link     # puts `envtrove` on your PATH
+npm install && npm link     # builds it and puts `envtrove` on your PATH
 ```
 
 Finding, searching and tidying work with no vault at all:
@@ -113,8 +115,10 @@ No other machine at hand? `envtrove enroll --url ... --recover` approves with th
 | `sync convex --deployment D` | Vault environment to a Convex deployment's variables |
 | `sync` | Every sync saved in `.envtrove.json` with `--save` |
 | `token set <service>` | Store a token for `netlify`, `github`, `vercel`, `cloudflare` or `convex`, encrypted in the vault |
+| `ci create NAME [-e env] [--project ws/name]` | A read-only CI token for one project and environment, printed once |
+| `ci mask` | In GitHub Actions, hide the token's values in the rest of the job's log |
 | `guard [--staged]` / `hook install` | Block commits containing a known secret value |
-| `devices` / `approve` / `revoke` / `audit` | Machines and the audit log |
+| `devices` / `approve` / `revoke` / `audit` | Machines, CI tokens and the audit log |
 
 Environments default to `dev`; pass `-e prod`, or set `"env"` in the repo's `.envtrove.json`. A
 repo under a root maps to project `<root>/<folder name>`; `envtrove link --project <name>` pins
@@ -142,6 +146,45 @@ Versions up to 0.2.0-rc.4 did not keep the names: save such a sync again.
 | Convex | `convex`, `CONVEX_DEPLOY_KEY` | One deploy key per cloud deployment, with permission to view and write environment variables. All changes go in one request. Variables marked as secret in Convex are not listed: a create may replace one, and `--prune` leaves them |
 
 Vercel and Netlify use new values from the next deploy on.
+
+## Use it in CI
+
+A CI job does not need a machine of its own in the vault. Give it a token that reads one
+environment of one project. The token cannot write, read another environment or project, or make
+more tokens.
+
+```bash
+envtrove ci create deploy -e prod | gh secret set ENVTROVE_TOKEN   # from inside the repo
+```
+
+The token is printed once, alone on stdout, so it can go straight into the secret store. In a
+GitHub Actions job:
+
+```yaml
+env:
+  ENVTROVE: github:energon-a-secas/envtrove#<full commit id>
+steps:
+  - uses: actions/checkout@v4
+  - run: npx -y "$ENVTROVE" ci mask
+    env:
+      ENVTROVE_TOKEN: ${{ secrets.ENVTROVE_TOKEN }}
+  - run: npx -y "$ENVTROVE" run -- npm run deploy
+    env:
+      ENVTROVE_TOKEN: ${{ secrets.ENVTROVE_TOKEN }}
+```
+
+- With `ENVTROVE_TOKEN` set, `run`, `pull` and `get` use the token instead of a machine's keys, in
+  any CI system with Node 20 or newer. The project and environment come from the token, not from
+  the folder. `run` does not pass the token on to your command.
+- `ci mask` hides the values in the log of every later step. Lines shorter than 8 characters are
+  not hidden, and it names the variables that have one. GitHub hides only what matches exactly, so
+  a value your command encodes first still shows. Keep it a step of its own: its output is the values.
+- envtrove is not on npm. Use the `github:` form with a commit you trust: a plain `npx envtrove`
+  would run whatever someone publishes under that name.
+- `envtrove devices` lists the token with what it reads and when it was last used.
+  `envtrove revoke deploy` ends it at once. If it leaked, rotate the values too.
+- The vault's backend must be as new as this feature: run `npx convex deploy` from an up-to-date
+  checkout first.
 
 ## Dashboard
 
@@ -279,10 +322,12 @@ and the universal DMG into a draft release, writes `latest.json` for the updater
 | Device keys (Ed25519 + X25519) | OS keychain: macOS Keychain, Windows Credential Manager, Linux Secret Service (the CLI and the desktop app share the entry) | Request signing; receiving the account key |
 | Account key (256-bit) | Only in memory; the server holds one sealed copy per device plus the recovery copy | Project keys, the approval key, the fingerprint key |
 | Project key, one per project | Encrypted under the account key | The values |
+| CI token, one 256-bit seed each | The CI secret store you put it in, and nowhere else | Request signing; one project key |
 | Recovery key | Argon2id (256 MiB) over a 24 word phrase | One more copy of the account key |
 
 - Values use XChaCha20-Poly1305 with associated data `project | env | name | version`, so the
-  server cannot swap, move or replay a ciphertext without decryption failing.
+  server cannot swap or move a ciphertext, or pass an old one off as a newer version, without
+  decryption failing.
 - Every request is signed over method, path, timestamp, nonce and body hash. Stale timestamps,
   replayed nonces, and unknown, pending or revoked devices are rejected.
 - Approving or revoking a machine, and deleting a project, need a signature from a key derived
@@ -293,6 +338,11 @@ and the universal DMG into a draft release, writes `latest.json` for the updater
 - Each device remembers which account key it opened (its public half) and stops if the vault
   sends another one. A new machine trusts the first key it is given; with `--recover` your phrase
   checks it.
+- A CI token never holds the account key. Making one needs that key's signature over its name,
+  project and environment, and the server refuses it on every route but the one that reads.
+- The server keeps a CI token to its environment. The token can open its whole project's key, so
+  someone with both the token and a copy of the vault's database could read that project's other
+  environments. Put what CI must never reach in a separate project.
 - The inventory (`find`, `status`) holds names, paths and keyed BLAKE2b fingerprints. The
   fingerprint key comes from the account key, so the server cannot test guesses.
 - Syncs decrypt on your machine and send each value straight to the host you named (GitHub values
@@ -300,7 +350,8 @@ and the universal DMG into a draft release, writes `latest.json` for the updater
   value that was sent, or six characters of one in a row.
 
 Not protected: malware on an enrolled machine; variable **names** and file paths, which the
-server sees; deletion by someone with your Convex admin access (history makes it recoverable).
+server sees; someone with your Convex admin access deleting values, leaving one out or handing
+out an older version of it as the latest.
 Revoking a machine stops its access, but it already held the account key, so rotate what it
 could read. Losing every machine and the recovery phrase loses the vault, by design.
 
@@ -321,8 +372,9 @@ and tests only.
 
 ## Roadmap
 
-1. Read-only CI identities scoped to one project and environment.
-2. Encrypted offline cache, rotate-by dates, single binaries for Homebrew and Scoop.
+1. Encrypted offline cache.
+2. Rotate-by dates.
+3. Single binaries for Homebrew and Scoop.
 
 ## License
 

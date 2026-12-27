@@ -3,6 +3,7 @@
 import { Api, q, type Fetch } from "./api.js";
 import { deleteProjectString } from "../../convex/lib/protocol.js";
 import { loadConfig, saveConfig, type Config } from "./config.js";
+import { TOKEN_VAR } from "./ci.js";
 import * as c from "./crypto.js";
 import { keyAccount, keyStore } from "./keystore.js";
 
@@ -47,7 +48,12 @@ export class Session {
   static async open(opts: { fetch?: Fetch; cfg?: Config } = {}): Promise<Session> {
     await c.ready();
     const cfg = opts.cfg ?? loadConfig();
-    if (!cfg.url || !cfg.deviceId) throw new Error("this machine is not set up yet: run `envtrove setup` (first machine) or `envtrove enroll`");
+    if (!cfg.url || !cfg.deviceId)
+      throw new Error(
+        process.env[TOKEN_VAR]
+          ? `${TOKEN_VAR} works with \`run\`, \`pull\`, \`get\` and \`ci mask\` only; anything else needs an enrolled machine`
+          : "this machine is not set up yet: run `envtrove setup` (first machine) or `envtrove enroll`",
+      );
     const keys = await keyStore().load(keyAccount(cfg.url));
     if (!keys) throw new Error("device keys are missing from the keychain; enroll this machine again with `envtrove enroll`");
     const api = new Api(cfg.url, { deviceId: cfg.deviceId, signSec: keys.signSec }, opts.fetch);

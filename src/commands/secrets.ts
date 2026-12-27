@@ -7,8 +7,10 @@ import * as c from "../core/crypto.js";
 import { parseDotenv, serializeDotenv } from "../core/dotenv.js";
 import { expandPath } from "../core/paths.js";
 import { findRepoRoot, gitState, gitTracks, resolveLink, writeLink, LINK_FILE } from "../core/repo.js";
+import { TOKEN_VAR } from "../core/ci.js";
 import { Session, type Project } from "../core/session.js";
 import { ago, ask, confirm, out, table } from "../core/ui.js";
+import { fromToken } from "./ci.js";
 import { scanAll } from "../scan/discover.js";
 import { NAME_RE, SLUG_RE } from "../../convex/lib/protocol.js";
 
@@ -19,10 +21,15 @@ export interface RepoCtx {
   env: string;
 }
 
-export function repoCtx(dir: string | undefined, envOpt: string | undefined): RepoCtx {
-  const cfg = loadConfig();
+function repoRoot(dir: string | undefined): string {
   const repo = findRepoRoot(dir ? expandPath(dir) : process.cwd());
   if (!repo) throw new Error("not inside a git repository");
+  return repo;
+}
+
+export function repoCtx(dir: string | undefined, envOpt: string | undefined): RepoCtx {
+  const cfg = loadConfig();
+  const repo = repoRoot(dir);
   const link = resolveLink(cfg, repo);
   const env = envOpt ?? link.env ?? cfg.defaultEnv;
   if (!SLUG_RE.test(env)) throw new Error(`invalid environment name: ${env}`);
@@ -34,6 +41,15 @@ async function projectFor(s: Session, ctx: RepoCtx, create: boolean): Promise<Pr
   const p = await s.findProject(ctx.workspace, ctx.projectName);
   if (!p) throw new Error(`no vault project ${ctx.workspace}/${ctx.projectName}; create it with \`envtrove push\` or \`envtrove set\``);
   return p;
+}
+
+/** One environment's values: with the CI token when there is one, else this repo's, as this machine. */
+async function valuesHere(env: string | undefined): Promise<{ env: string; values: Map<string, string> }> {
+  const token = await fromToken(env);
+  if (token) return token;
+  const s = await Session.open();
+  const ctx = repoCtx(undefined, env);
+  return { env: ctx.env, values: await s.values(await projectFor(s, ctx, false), ctx.env) };
 }
 
 /** Push: local .env into the vault. Shows names only, asks first. */
@@ -66,8 +82,11 @@ export async function push(s: Session, ctx: RepoCtx, opts: { file?: string; prun
 
 /** Pull: vault into a git-ignored .env with owner-only permissions. Refuses a tracked or unignored target. */
 export async function pull(s: Session, ctx: RepoCtx, opts: { out?: string; force?: boolean }) {
-  const p = await projectFor(s, ctx, false);
-  const values = await s.values(p, ctx.env);
+  return writeEnv(ctx, await s.values(await projectFor(s, ctx, false), ctx.env), opts);
+}
+
+/** The writing half of a pull, shared with one made with a CI token. */
+export function writeEnv(ctx: RepoCtx, values: Map<string, string>, opts: { out?: string; force?: boolean }) {
   const rel = opts.out ?? ".env";
   const link = canonical(path.resolve(ctx.repo, rel));
   // A .env that is a link (to a shared file, say) is written through, as before. The link and the
@@ -239,6 +258,12 @@ export function register(program: Command) {
     .option("--all", "every repo under your roots whose required variables are all in the vault")
     .option("--force", "write even if the file is not git-ignored")
     .action(async (repo, o) => {
+      const token = await fromToken(o.env);
+      if (token) {
+        if (o.all) throw new Error(`${TOKEN_VAR} reads one project; --all needs an enrolled machine`);
+        const r = writeEnv({ ...token, repo: repoRoot(repo) }, token.values, o);
+        return out(`Wrote ${r.count} variable(s) to ${r.file}`);
+      }
       const s = await Session.open();
       if (!o.all) {
         const r = await pull(s, repoCtx(repo, o.env), o);
@@ -270,12 +295,12 @@ export function register(program: Command) {
     .argument("<command...>")
     .allowUnknownOption()
     .action(async (cmd: string[], o) => {
-      const s = await Session.open();
-      const ctx = repoCtx(undefined, o.env);
-      const vars = await s.values(await projectFor(s, ctx, false), ctx.env);
+      const { values: vars } = await valuesHere(o.env);
+      const env = { ...process.env };
+      delete env[TOKEN_VAR]; // the command gets the values, not the means to read them again
       const child = spawn(cmd[0], cmd.slice(1), {
         stdio: "inherit",
-        env: { ...process.env, ...Object.fromEntries(vars) },
+        env: { ...env, ...Object.fromEntries(vars) },
         shell: process.platform === "win32",
       });
       const forward = (sig: NodeJS.Signals) => child.kill(sig);
@@ -312,10 +337,9 @@ export function register(program: Command) {
     .description("print one value to stdout (for piping)")
     .option("-e, --env <env>")
     .action(async (name, o) => {
-      const s = await Session.open();
-      const ctx = repoCtx(undefined, o.env);
-      const v = (await s.values(await projectFor(s, ctx, false), ctx.env)).get(name);
-      if (v === undefined) throw new Error(`${name} is not set in ${ctx.env}`);
+      const { env, values } = await valuesHere(o.env);
+      const v = values.get(name);
+      if (v === undefined) throw new Error(`${name} is not set in ${env}`);
       process.stdout.write(v);
     });
 

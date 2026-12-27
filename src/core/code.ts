@@ -1,4 +1,5 @@
-// The code a person compares between two screens when approving a machine.
+// How a machine or CI token in the vault is shown to a person, first of all the code they compare
+// between two screens when approving a machine.
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
@@ -28,3 +29,8 @@ export function pendingByCode<D extends Keys & { status: string }>(devices: D[],
   if (digits(code).length === 8) throw new Error("a code has 16 characters. If the other machine shows only 8, it runs an older envtrove: update it there and ask to join again");
   throw new Error(`no pending device matches ${code}; read the code off the new machine's own screen`);
 }
+
+export type Scope = { project: string | null; env: string } | null;
+
+/** What a CI token can read; null for a machine, which can read everything. */
+export const scopeLabel = (d: { scope?: Scope }) => (d.scope ? `${d.scope.project ?? "a deleted project"} [${d.scope.env}]` : null);

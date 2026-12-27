@@ -2,8 +2,8 @@
 // bootstrap and enroll is gated by a device signature checked before any of these run.
 import { internalMutation, internalQuery } from "./_generated/server";
 import { v } from "convex/values";
-import type { Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 
 const NONCE_TTL_MS = 10 * 60 * 1000;
 const PENDING_TTL_MS = 60 * 60 * 1000;
@@ -13,6 +13,14 @@ const PURGE_BATCH = 1000;
 
 async function audit(ctx: MutationCtx, deviceId: Id<"devices"> | undefined, action: string, target: string) {
   await ctx.db.insert("audit", { deviceId, action, target, at: Date.now() });
+}
+
+const projectRow = (ctx: QueryCtx, projectId: string) =>
+  ctx.db.query("projects").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).first();
+
+/** Revoked, and without the wrapped key it could open. */
+async function dropDevice(ctx: MutationCtx, d: Doc<"devices">) {
+  await ctx.db.patch(d._id, { status: "revoked", accountWrap: undefined, ...(d.ci ? { ci: { projectId: d.ci.projectId, env: d.ci.env } } : {}) });
 }
 
 export const getAccount = internalQuery({
@@ -92,16 +100,48 @@ export const enroll = internalMutation({
 export const listDevices = internalQuery({
   args: {},
   handler: async (ctx) =>
-    (await ctx.db.query("devices").collect()).map((d) => ({
-      id: d._id,
-      name: d.name,
-      kind: d.kind ?? "cli",
-      status: d.status,
-      signPub: d.signPub,
-      boxPub: d.boxPub,
-      createdAt: d.createdAt,
-      lastSeenAt: d.lastSeenAt ?? null,
-    })),
+    Promise.all(
+      (await ctx.db.query("devices").collect()).map(async (d) => {
+        const project = d.ci && (await projectRow(ctx, d.ci.projectId));
+        return {
+          id: d._id,
+          name: d.name,
+          kind: d.kind ?? "cli",
+          status: d.status,
+          signPub: d.signPub,
+          boxPub: d.boxPub,
+          createdAt: d.createdAt,
+          lastSeenAt: d.lastSeenAt ?? null,
+          // What a CI identity can read; null for a machine, which can read everything.
+          scope: d.ci ? { project: project ? `${project.workspace}/${project.name}` : null, env: d.ci.env } : null,
+        };
+      }),
+    ),
+});
+
+/** A CI identity: active at once, because the account key's signature on the request is its approval. */
+export const createCi = internalMutation({
+  args: { by: v.id("devices"), name: v.string(), signPub: v.string(), projectId: v.string(), env: v.string(), keyWrap: v.string() },
+  handler: async (ctx, { by, name, signPub, projectId, env, keyWrap }) => {
+    const project = await projectRow(ctx, projectId);
+    if (!project) throw new Error("no such project");
+    // Revoked rows count too, so a signed request seen once cannot bring its identity back.
+    const dup = await ctx.db.query("devices").withIndex("by_signPub", (q) => q.eq("signPub", signPub)).first();
+    if (dup) throw new Error("device key already registered");
+    const named = (await ctx.db.query("devices").collect()).find((d) => d.name === name && d.status !== "revoked");
+    if (named) throw new Error(`the name ${name} is already in use; pick another or revoke that one first`);
+    const deviceId = await ctx.db.insert("devices", {
+      name,
+      signPub,
+      boxPub: "",
+      status: "active",
+      kind: "ci",
+      ci: { projectId, env, keyWrap },
+      createdAt: Date.now(),
+    });
+    await audit(ctx, by, "ci.create", `${name} (${deviceId}) reads ${project.workspace}/${project.name}:${env}`);
+    return deviceId;
+  },
 });
 
 export const approve = internalMutation({
@@ -119,7 +159,7 @@ export const revoke = internalMutation({
   handler: async (ctx, { by, deviceId }) => {
     const d = await ctx.db.get(deviceId);
     if (!d) throw new Error("no such device");
-    await ctx.db.patch(deviceId, { status: "revoked", accountWrap: undefined });
+    await dropDevice(ctx, d);
     await audit(ctx, by, "device.revoke", `${d.name} (${deviceId})`);
   },
 });
@@ -157,7 +197,7 @@ export const createProject = internalMutation({
 export const getProject = internalQuery({
   args: { projectId: v.string() },
   handler: async (ctx, { projectId }) => {
-    const p = await ctx.db.query("projects").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).first();
+    const p = await projectRow(ctx, projectId);
     return p && { projectId: p.projectId, workspace: p.workspace, name: p.name };
   },
 });
@@ -171,7 +211,7 @@ export const getProject = internalQuery({
 export const deleteProject = internalMutation({
   args: { by: v.id("devices"), projectId: v.string() },
   handler: async (ctx, { by, projectId }) => {
-    const project = await ctx.db.query("projects").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).first();
+    const project = await projectRow(ctx, projectId);
     if (!project) throw new Error("no such project");
     const rows = await ctx.db
       .query("secrets")
@@ -181,6 +221,12 @@ export const deleteProject = internalMutation({
     if (rows.length === PURGE_BATCH) return { removed: rows.length, done: false };
     await ctx.db.delete(project._id);
     await audit(ctx, by, "project.delete", `${project.workspace}/${project.name}`);
+    // A CI identity of a project that is gone has nothing left to read.
+    for (const d of await ctx.db.query("devices").collect()) {
+      if (d.ci?.projectId !== projectId || d.status === "revoked") continue;
+      await dropDevice(ctx, d);
+      await audit(ctx, by, "device.revoke", `${d.name} (${d._id})`);
+    }
     return { removed: rows.length, done: true };
   },
 });
@@ -227,7 +273,7 @@ export const write = internalMutation({
     writes: v.array(v.object({ name: v.string(), version: v.number(), ciphertext: v.union(v.string(), v.null()) })),
   },
   handler: async (ctx, { by, projectId, env, writes }) => {
-    const project = await ctx.db.query("projects").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).first();
+    const project = await projectRow(ctx, projectId);
     if (!project) throw new Error("unknown project");
     const now = Date.now();
     for (const w of writes) {

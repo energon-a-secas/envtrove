@@ -9,6 +9,14 @@ export class ApiError extends Error {
   }
 }
 
+/** The vault's origin, or an error for an address that cannot be one. */
+export function vaultUrl(url: string): string {
+  const u = new URL(url);
+  if (u.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(u.hostname)) throw new Error("the vault URL must be https");
+  if (u.hostname.endsWith(".convex.cloud")) throw new Error("use the HTTP actions URL, which ends in .convex.site, not .convex.cloud");
+  return u.origin;
+}
+
 export interface Signer {
   deviceId: string;
   signSec: string;
