@@ -8,7 +8,7 @@ export const NETLIFY_CONTEXTS = ["all", "production", "deploy-preview", "branch-
 interface NetlifyVar {
   key: string;
   is_secret?: boolean;
-  values: { value?: string; context: string }[];
+  values: { id?: string; value?: string; context: string }[];
 }
 
 export function netlifyTarget(opts: { site: string; context: string; token: string; secret?: boolean; fetch?: Fetch }): SyncTarget {
@@ -23,7 +23,11 @@ export function netlifyTarget(opts: { site: string; context: string; token: stri
     account = site.account_id ?? site.account_slug;
     if (!account) throw new Error("netlify: the site has no account id");
   };
-  const envUrl = (key?: string) => `${API}/accounts/${encodeURIComponent(account!)}/env${key ? "/" + encodeURIComponent(key) : ""}?site_id=${encodeURIComponent(siteId!)}`;
+  const envUrl = (key?: string, valueId?: string) =>
+    `${API}/accounts/${encodeURIComponent(account!)}/env${key ? "/" + encodeURIComponent(key) : ""}${valueId ? "/value/" + encodeURIComponent(valueId) : ""}?site_id=${encodeURIComponent(siteId!)}`;
+  // Deleting a variable deletes it in every deploy context, so when another context has its own
+  // value only this context's value goes: name to value id, filled in by plan.
+  const valueOnly = new Map<string, string>();
 
   const target: SyncTarget = {
     label: `netlify:${opts.site} (${opts.context})`,
@@ -41,7 +45,17 @@ export function netlifyTarget(opts: { site: string; context: string; token: stri
           if (!ctxVal || ctxVal.value === undefined || cur.is_secret || ctxVal.value !== v) plan.update.push(k);
         }
       }
-      if (prune) for (const k of byKey.keys()) if (!values.has(k)) plan.remove.push(k);
+      valueOnly.clear();
+      for (const [k, cur] of prune ? byKey : []) {
+        if (values.has(k)) continue;
+        const own = cur.values.find((x) => x.context === opts.context);
+        if (opts.context === "all" || (own && cur.values.length === 1)) plan.remove.push(k);
+        else if (own?.id) {
+          plan.remove.push(k);
+          valueOnly.set(k, own.id);
+        } else if (own || cur.values.some((x) => x.context === "all"))
+          plan.skipped.push({ name: k, reason: `not pruned: its value is shared with other deploy contexts` });
+      }
       return plan;
     },
     async apply(values, plan) {
@@ -54,7 +68,7 @@ export function netlifyTarget(opts: { site: string; context: string; token: stri
         }, "netlify create env");
       for (const key of plan.update)
         await http(f, envUrl(key), { method: "PATCH", headers, body: JSON.stringify({ context: opts.context, value: values.get(key) }) }, `netlify set ${key}`);
-      for (const key of plan.remove) await http(f, envUrl(key), { method: "DELETE", headers }, `netlify delete ${key}`);
+      for (const key of plan.remove) await http(f, envUrl(key, valueOnly.get(key)), { method: "DELETE", headers }, `netlify delete ${key}`);
     },
   };
   return target;
