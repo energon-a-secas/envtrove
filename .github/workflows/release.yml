@@ -86,7 +86,7 @@ jobs:
           - os: windows-latest
             args: --bundles nsis,msi
             rust-targets: ""
-          - os: macos-latest
+          - os: macos-15 # as in ci.yml: macos-latest jobs waited for a runner until they were cancelled
             args: --target universal-apple-darwin --bundles app,dmg
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
