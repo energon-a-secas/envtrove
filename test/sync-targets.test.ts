@@ -333,6 +333,7 @@ describe("sync errors", () => {
     expect(repeats("unexpected 'value_0123456789' in input", [SECRET])).toBe(true);
     expect(repeats("got: abc", ["abc"])).toBe(true);
     expect(repeats("Invalid value 731.", ["731"])).toBe(true);
+    expect(repeats("environment variable names may only hold letters", ["en", "a", "on", "(?"])).toBe(false);
     for (const cut of ["sk_live_sync...", "sk_live_sync\u2026"]) expect(repeats(`Invalid value "${cut}"`, [SECRET])).toBe(true);
     expect(repeats(String.raw`{"was":"a\"b\nc\\d"}`, ['a"b\nc\\d'])).toBe(true);
     expect(repeats("no such host p%40ss%2Fw", ["p@ss/w"])).toBe(true);
@@ -433,11 +434,22 @@ describe("saved syncs", () => {
       const { run, saved } = await start();
       expect(await run("cloudflare", "--worker", "shop", "-e", "prod", "--save", "--dry-run")).toEqual([]);
       expect(saved()).toEqual([]);
-      const [write] = await run("cloudflare", "--worker", "shop", "-e", "prod", "-y"); // the account id is empty: looked up
-      expect(write.url).toContain("/accounts/only/");
+      await run("cloudflare", "--worker", "shop", "-e", "prod", "--save", "-y"); // the variable is empty: looked up
+      expect(saved()).toEqual([{ target: "cloudflare", worker: "shop", account: "only", env: "prod" }]);
+      await run("cloudflare", "--worker", "shop", "--account", "only", "-e", "prod", "--only", "CLERK", "--save", "-y");
+      expect(saved()).toEqual([{ target: "cloudflare", worker: "shop", account: "only", env: "prod", only: "CLERK" }]);
       process.env.CLOUDFLARE_ACCOUNT_ID = "acc1";
-      await run("cloudflare", "--worker", "shop", "-e", "prod", "--only", "CLERK", "--save", "-y");
-      expect(saved()).toEqual([{ target: "cloudflare", worker: "shop", account: "acc1", env: "prod", only: "CLERK" }]);
+      expect((await run("-y")).map((c) => c.url)).toEqual([expect.stringContaining("/accounts/only/")]);
+      await run("cloudflare", "--worker", "shop", "-e", "prod", "--save", "-y");
+      expect(saved().map((x: { account: string }) => x.account)).toEqual(["only", "acc1"]);
+    });
+
+    it("refuses options it could only ignore", async () => {
+      const { run, save } = await start();
+      save([{ target: "netlify", site: "s", context: "production", env: "prod" }]);
+      await expect(run("--only", " , ", "--prune", "-y")).rejects.toThrow(/--only names no variable/);
+      await expect(run("netlify", "--site", "s", "-e", "prod", "--only", "", "-y")).rejects.toThrow(/--only names no variable/);
+      await expect(run("-e", "staging", "-y")).rejects.toThrow(/its own environment/);
     });
   });
 });

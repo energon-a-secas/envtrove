@@ -123,8 +123,9 @@ export async function buildTarget(s: Session, saved: SavedSync, fetchImpl?: Fetc
   if (saved.target === "cloudflare") {
     if (!saved.worker) throw new Error("cloudflare sync needs --worker");
     const token = await integrationToken(s, "cloudflare");
-    const account = saved.account ?? (process.env.CLOUDFLARE_ACCOUNT_ID || (await cloudflareAccount(token, fetchImpl)));
-    return cloudflareTarget({ worker: saved.worker, account, token, fetch: fetchImpl });
+    // Kept on the entry, so that --save records the account that was used, however it was found.
+    saved.account ??= process.env.CLOUDFLARE_ACCOUNT_ID || (await cloudflareAccount(token, fetchImpl));
+    return cloudflareTarget({ worker: saved.worker, account: saved.account, token, fetch: fetchImpl });
   }
   if (saved.target === "convex") {
     if (!saved.deployment) throw new Error("convex sync needs --deployment");
@@ -182,6 +183,7 @@ export function register(program: Command) {
       .option("--save", "remember this sync in .envtrove.json");
 
   const runOne = async (saved: SavedSync, o: any) => {
+    if (o.only !== undefined && !/[^,\s]/.test(o.only)) throw new Error("--only names no variable");
     if (o.only && o.prune) throw new Error("--prune deletes what the vault does not have, and with --only that would be every other variable; use one or the other");
     const s = await Session.open();
     const ctx = repoCtx(undefined, saved.env);
@@ -233,7 +235,7 @@ export function register(program: Command) {
     .requiredOption("--worker <name>", "the deployed Worker; a wrangler environment is a Worker named <name>-<environment>")
     .option("--account <id>", "account id; without it CLOUDFLARE_ACCOUNT_ID, or the only account the token can see")
     .action(async (o) => {
-      await runOne({ target: "cloudflare", worker: o.worker, account: o.account ?? (process.env.CLOUDFLARE_ACCOUNT_ID || undefined), env: o.env ?? repoCtx(undefined, undefined).env }, o);
+      await runOne({ target: "cloudflare", worker: o.worker, account: o.account, env: o.env ?? repoCtx(undefined, undefined).env }, o);
     });
 
   common(sync.command("convex"))
@@ -243,6 +245,7 @@ export function register(program: Command) {
     });
 
   common(sync.command("all", { isDefault: true }).description("run every sync saved in .envtrove.json")).action(async (o) => {
+    if (o.env !== undefined) throw new Error("a saved sync has its own environment; name a host to use -e, e.g. `envtrove sync netlify ...`");
     const ctx = repoCtx(undefined, undefined);
     const saved: SavedSync[] = (readLink(ctx.repo)?.sync as SavedSync[] | undefined) ?? [];
     if (saved.length === 0) throw new Error("no saved syncs; run one, e.g. `envtrove sync netlify ...`, with --save first");

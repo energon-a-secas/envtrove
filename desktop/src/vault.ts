@@ -213,7 +213,7 @@ export function vaultView(ctx: Ctx): HTMLElement {
         const r = await api.deleteProject(p.projectId, typed.value.trim());
         d.close();
         toast(`Deleted ${r.label} (${r.removed} stored version(s)).`);
-        selected = null;
+        if (selected === p.projectId) selected = null; // another project may be open by now
         await loadProjects();
       } catch (e) {
         // Closing the dialog does not stop a delete under way, so its failure still has to show.

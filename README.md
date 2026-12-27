@@ -131,6 +131,7 @@ Every sync prints a plan with names only and asks before it writes. `--dry-run` 
 `--only A,B` sends part of the environment, `--prune` deletes what the vault does not have, and
 `--save` keeps an applied sync in `.envtrove.json` (destinations, never tokens) for a plain
 `envtrove sync`. A sync saved with `--only` never sends another name and never prunes.
+Versions up to 0.2.0-rc.4 did not keep the names: save such a sync again.
 
 | Host | Token (`envtrove token set ...`, or the variable) | Good to know |
 |---|---|---|

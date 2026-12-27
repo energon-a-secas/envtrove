@@ -83,7 +83,8 @@ export function repeats(text: string, values: Iterable<string>): boolean {
   const parts = new Set(Array.from({ length: Math.max(0, text.length - PART + 1) }, (_, i) => text.slice(i, i + PART)));
   for (const value of values)
     for (const v of value ? [value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value)] : []) {
-      if (text.includes(v)) return true;
+      // "en" sits inside half of all English words, so a short value counts only on its own.
+      if (v.length < 4 ? new RegExp(`(?<![A-Za-z0-9])${v.replace(/[^A-Za-z0-9]/g, "\\$&")}(?![A-Za-z0-9])`).test(text) : text.includes(v)) return true;
       for (let i = 0; i + PART <= v.length; i++) if (parts.has(v.slice(i, i + PART))) return true;
     }
   return false;

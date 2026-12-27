@@ -134,10 +134,12 @@ function renderProject(s: Session, p: Project, into: HTMLElement, envs: string[]
     });
   const add = h("button", { type: "button", onClick: () => editValue(s, p, current, null, into) }, "Add variable");
   const del = h("button", { type: "button", class: "small danger" }, "Delete project…");
+  let opening = false; // a second click while it loads would open a second dialog; disabling would drop the focus
   del.addEventListener("click", async () => {
-    del.disabled = true; // a second click while it loads would open a second dialog
+    if (opening) return;
+    opening = true;
     await deleteProject(s, p, into);
-    del.disabled = false;
+    opening = false;
   });
   const filter = h("input", { type: "search", placeholder: "Filter variable names", "aria-label": "Filter variable names" });
   const results = h("div");
