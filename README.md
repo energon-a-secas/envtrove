@@ -85,8 +85,8 @@ envtrove import --dry-run && envtrove import
 **Every other machine:**
 
 ```bash
-envtrove enroll --url https://<deployment>.convex.site --name pc   # prints a code, e.g. 3F9A-12BC
-envtrove approve 3F9A-12BC                                         # run on an enrolled machine
+envtrove enroll --url https://<deployment>.convex.site --name pc   # prints a code, e.g. 3F9A-12BC-77D0-4E1B
+envtrove approve 3F9A-12BC-77D0-4E1B                               # run on an enrolled machine
 ```
 
 No other machine at hand? `envtrove enroll --url ... --recover` approves with the recovery phrase.
@@ -288,6 +288,11 @@ and the universal DMG into a draft release, writes `latest.json` for the updater
 - Approving or revoking a machine, and deleting a project, need a signature from a key derived
   from the account key, so a stolen machine session alone cannot add another machine or erase a
   project's history.
+- The code you compare when approving a machine covers both of its public keys, so the server
+  cannot slip in a key of its own. Read it off the new machine's screen, not off a list.
+- Each device remembers which account key it opened (its public half) and stops if the vault
+  sends another one. A new machine trusts the first key it is given; with `--recover` your phrase
+  checks it.
 - The inventory (`find`, `status`) holds names, paths and keyed BLAKE2b fingerprints. The
   fingerprint key comes from the account key, so the server cannot test guesses.
 - Syncs decrypt on your machine and send each value straight to the host you named (GitHub values

@@ -26,7 +26,7 @@ export async function status(settings: WebSettings): Promise<"no-keys" | "pendin
   }
 }
 
-export async function enroll(settings: WebSettings, name: string): Promise<string> {
+export async function enroll(settings: WebSettings, name: string): Promise<void> {
   await c.ready();
   const keys = c.generateDeviceKeys();
   const { deviceId } = await api(settings).post<{ deviceId: string }>("/v1/enroll", { name, signPub: keys.signPub, boxPub: keys.boxPub, kind: "browser" });
@@ -35,8 +35,6 @@ export async function enroll(settings: WebSettings, name: string): Promise<strin
   settings.deviceName = name;
   settings.accountPub = undefined;
   saveSettings(settings);
-  const { deviceCode } = await import("./code");
-  return deviceCode(keys.signPub);
 }
 
 export async function recover(settings: WebSettings, phrase: string) {

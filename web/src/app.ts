@@ -121,9 +121,9 @@ function enrollScreen() {
 
 async function pendingScreen() {
   const { loadKeys } = await import("./store");
-  const { deviceCode } = await import("./code");
+  const { deviceCode } = await import("../../src/core/code");
   const keys = await loadKeys(settings.url);
-  const code = keys ? deviceCode(keys.signPub) : "?";
+  const code = keys ? deviceCode(keys) : "?";
   const phrase = h("textarea", { rows: "3", "aria-label": "Recovery phrase", autocomplete: "off", spellcheck: "false" });
   screen(
     "Waiting for approval",

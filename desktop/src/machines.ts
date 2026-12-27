@@ -6,7 +6,7 @@ import { ago, busy, button, confirmBox, errorText, fill, h, table, toast, when }
 export function machinesView(): HTMLElement {
   const list = h("div", {});
   const gaps = h("div", {});
-  const code = h("input", { placeholder: "ABCD-EFGH", autocomplete: "off", spellcheck: "false", "aria-label": "Approval code" });
+  const code = h("input", { size: "24", placeholder: "3F9A-12BC-77D0-4E1B", autocomplete: "off", spellcheck: "false", "aria-label": "Approval code" });
   const msg = h("p", { role: "status" });
 
   const approveCode = async (c: string) => {

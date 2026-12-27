@@ -3,7 +3,7 @@ import type { Session, Project } from "../../src/core/session";
 import { parseRemote } from "../../src/core/inventory";
 import { searchIndex } from "../../src/scan/search";
 import { ago, h, table, toast } from "./dom";
-import { deviceCode } from "./code";
+import { deviceCode } from "../../src/core/code";
 import * as c from "../../src/core/crypto";
 import { revokeString } from "../../convex/lib/protocol";
 
@@ -267,8 +267,8 @@ async function historyOf(s: Session, p: Project, env: string, name: string, into
 }
 
 export async function devicesView(s: Session, refresh: () => void): Promise<HTMLElement> {
-  const rows = await s.api.get<{ id: string; name: string; kind: string; status: string; signPub: string; lastSeenAt: number | null }[]>("/v1/devices");
-  const approveIn = h("input", { placeholder: "ABCD-1234", "aria-label": "Code shown by the new machine" });
+  const rows = await s.api.get<{ id: string; name: string; kind: string; status: string; signPub: string; boxPub: string; lastSeenAt: number | null }[]>("/v1/devices");
+  const approveIn = h("input", { size: "24", placeholder: "3F9A-12BC-77D0-4E1B", "aria-label": "Code shown by the new machine" });
   const approveBtn = h("button", { type: "button", onClick: async () => {
     const { approve } = await import("./approve");
     try {
@@ -285,7 +285,7 @@ export async function devicesView(s: Session, refresh: () => void): Promise<HTML
     table(
       ["Code", "Name", "Kind", "Status", "Last seen", ""],
       rows.map((d) => [
-        h("code", {}, deviceCode(d.signPub)),
+        h("code", {}, deviceCode(d)),
         d.name + (d.id === s.cfg.deviceId ? " (this browser)" : ""),
         d.kind,
         d.status,

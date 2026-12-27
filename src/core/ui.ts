@@ -1,15 +1,7 @@
 import readline from "node:readline";
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
 export const out = (s = ""): void => void process.stdout.write(s + "\n");
 export const err = (s: string): void => void process.stderr.write(s + "\n");
-
-/** Short code a person compares between two screens when approving a device. */
-export const deviceCode = (signPub: string) => {
-  const h = bytesToHex(sha256(utf8ToBytes(signPub))).toUpperCase();
-  return `${h.slice(0, 4)}-${h.slice(4, 8)}`;
-};
 
 export async function ask(question: string, opts: { hidden?: boolean } = {}): Promise<string> {
   if (!process.stdin.isTTY) {

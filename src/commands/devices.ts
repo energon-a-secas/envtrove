@@ -3,10 +3,11 @@ import type { Command } from "commander";
 import { Api, type Fetch } from "../core/api.js";
 import { loadConfig, saveConfig } from "../core/config.js";
 import { approvalString, revokeString } from "../../convex/lib/protocol.js";
+import { deviceCode, isCodeOf, pendingByCode } from "../core/code.js";
 import * as c from "../core/crypto.js";
 import { keyAccount, keyStore } from "../core/keystore.js";
 import { Session } from "../core/session.js";
-import { ago, ask, deviceCode, err, out, table } from "../core/ui.js";
+import { ago, ask, err, out, table } from "../core/ui.js";
 
 const defaultName = () => os.hostname().replace(/[^A-Za-z0-9_.-]/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 64) || "device";
 
@@ -58,7 +59,7 @@ export async function enrollRequest(opts: { url: string; name?: string; fetch?: 
   });
   await keyStore().save(keyAccount(url), keys);
   saveConfig({ ...loadConfig(), url, deviceId, deviceName: name, accountPub: undefined });
-  return { deviceId, code: deviceCode(keys.signPub), keys, url };
+  return { deviceId, code: deviceCode(keys), keys, url };
 }
 
 export async function recoverSelf(phrase: string, opts: { fetch?: Fetch } = {}) {
@@ -81,11 +82,8 @@ export async function recoverSelf(phrase: string, opts: { fetch?: Fetch } = {}) 
 
 type DeviceRow = { id: string; name: string; status: string; signPub: string; boxPub: string; createdAt: number; lastSeenAt: number | null };
 
-export async function approve(s: Session, codeOrId: string) {
-  const devices = await s.api.get<DeviceRow[]>("/v1/devices");
-  const want = codeOrId.toUpperCase();
-  const d = devices.find((x) => x.status === "pending" && (x.id === codeOrId || deviceCode(x.signPub) === want));
-  if (!d) throw new Error(`no pending device matches ${codeOrId}; run \`envtrove devices\``);
+export async function approve(s: Session, code: string) {
+  const d = pendingByCode(await s.api.get<DeviceRow[]>("/v1/devices"), code);
   const accountWrap = c.sealTo(d.boxPub, s.accountKey);
   const authSig = c.sign(c.accountAuthKeys(s.accountKey).sec, approvalString(d.id, d.signPub, d.boxPub, accountWrap));
   await s.api.post("/v1/devices/approve", { deviceId: d.id, accountWrap, authSig });
@@ -94,7 +92,7 @@ export async function approve(s: Session, codeOrId: string) {
 
 export async function revoke(s: Session, codeOrId: string) {
   const devices = await s.api.get<DeviceRow[]>("/v1/devices");
-  const d = devices.find((x) => x.id === codeOrId || deviceCode(x.signPub) === codeOrId.toUpperCase() || x.name === codeOrId);
+  const d = devices.find((x) => x.id === codeOrId || isCodeOf(x, codeOrId) || x.name === codeOrId);
   if (!d) throw new Error(`no device matches ${codeOrId}`);
   await s.api.post("/v1/devices/revoke", { deviceId: d.id, authSig: c.sign(c.accountAuthKeys(s.accountKey).sec, revokeString(d.id)) });
   return d;
@@ -164,7 +162,7 @@ export function register(program: Command) {
       out(
         table([
           ["CODE", "NAME", "STATUS", "LAST SEEN", "ID"],
-          ...rows.map((d) => [deviceCode(d.signPub), d.name + (d.id === s.cfg.deviceId ? " (this)" : ""), d.status, d.lastSeenAt ? ago(d.lastSeenAt) : "never", d.id]),
+          ...rows.map((d) => [deviceCode(d), d.name + (d.id === s.cfg.deviceId ? " (this)" : ""), d.status, d.lastSeenAt ? ago(d.lastSeenAt) : "never", d.id]),
         ]),
       );
     });

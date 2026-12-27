@@ -143,7 +143,7 @@ describe("bridge operations", () => {
     const b = machine("bridge-b");
     b.use();
     const req = await ok("enroll", { url: URL_, name: "pc" });
-    expect(req.code).toMatch(/^[0-9A-F]{4}-[0-9A-F]{4}$/);
+    expect(req.code).toMatch(/^[0-9A-F]{4}(-[0-9A-F]{4}){3}$/);
     expect(await ok("state")).toMatchObject({ status: "pending", code: req.code });
     expect(await call("projects")).toMatchObject({ ok: false, code: "not-approved" });
     a.use();

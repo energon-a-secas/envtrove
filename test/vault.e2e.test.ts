@@ -157,6 +157,24 @@ describe("vault end to end", () => {
     await expect(res).rejects.toMatchObject({ status: 403 });
   });
 
+  it("never seals the account key to a machine whose keys were swapped after it asked to join", async () => {
+    const { t, fetch, mac } = await firstMachine();
+    const pc = machine("pc");
+    pc.use();
+    const req = await enrollRequest({ url: URL_, name: "pc", fetch });
+    const attacker = c.generateDeviceKeys();
+    await t.run(async (ctx) => {
+      for (const d of await ctx.db.query("devices").collect()) if (d.status === "pending") await ctx.db.patch(d._id, { boxPub: attacker.boxPub });
+    });
+    mac.use();
+    const ms = await Session.open({ fetch });
+    await expect(approve(ms, req.code)).rejects.toThrow(/no pending device matches/);
+    // The server chooses the ids, and an 8 digit code can be matched by trying keys.
+    await expect(approve(ms, req.deviceId)).rejects.toThrow(/no pending device matches/);
+    await expect(approve(ms, req.code.slice(0, 9))).rejects.toThrow(/older envtrove/);
+    expect(req.code).toMatch(/^[0-9A-F]{4}(-[0-9A-F]{4}){3}$/);
+  });
+
   it("refuses an account key that someone put in its place on the deployment", async () => {
     const { t, fetch, mac, phrase, s } = await firstMachine();
     // Sealing a key to a device takes only its public half, which the tables hold.

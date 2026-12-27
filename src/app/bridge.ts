@@ -12,7 +12,7 @@ import { readInventory, parseRemote } from "../core/inventory.js";
 import { keyAccount, keyStore } from "../core/keystore.js";
 import { findRepoRoot, resolveLink } from "../core/repo.js";
 import { Session, type Project } from "../core/session.js";
-import { deviceCode } from "../core/ui.js";
+import { deviceCode } from "../core/code.js";
 import { approve, enrollRequest, recoverSelf, revoke, setup } from "../commands/devices.js";
 import { findFiles, tidy } from "../commands/files.js";
 import { pull } from "../commands/secrets.js";
@@ -111,7 +111,7 @@ async function projectById(s: Session, projectId: string): Promise<Project> {
 
 const INTEGRATIONS = (p: Project) => p.workspace === "envtrove" && p.name === "integrations";
 
-type DeviceRow = { id: string; name: string; kind?: string; status: string; signPub: string; createdAt: number; lastSeenAt: number | null };
+type DeviceRow = { id: string; name: string; kind?: string; status: string; signPub: string; boxPub: string; createdAt: number; lastSeenAt: number | null };
 
 function reviewedValues(args: Args): Map<string, string> {
   const source = str(args, "path");
@@ -171,7 +171,7 @@ export const ops: Record<string, Op> = {
     const base = { url: cfg.url, deviceId: cfg.deviceId, deviceName: cfg.deviceName ?? null };
     const keys = await keyStore().load(keyAccount(cfg.url));
     if (!keys) return { ...base, status: "no-keys" };
-    const code = deviceCode(keys.signPub);
+    const code = deviceCode(keys);
     try {
       const me = await new Api(cfg.url, { deviceId: cfg.deviceId, signSec: keys.signSec }, ctx.fetch).get<{ status: string }>("/v1/me");
       return { ...base, code, status: me.status };
@@ -412,7 +412,7 @@ export const ops: Record<string, Op> = {
     const rows = await s.api.get<DeviceRow[]>("/v1/devices");
     return rows.map((d) => ({
       id: d.id,
-      code: deviceCode(d.signPub),
+      code: deviceCode(d),
       name: d.name,
       kind: d.kind ?? "cli",
       status: d.status,
