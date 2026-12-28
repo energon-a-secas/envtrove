@@ -1,5 +1,7 @@
 // The dashboard's and the desktop app's own screens, pressed the way a person would, over the
 // in-process vault. Several tabs share one browser.
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handle } from "../src/app/bridge";
 import { approve, enrollRequest, revoke } from "../src/commands/devices";
@@ -1002,6 +1004,27 @@ describe("the desktop app's screens", () => {
     refuse();
     locked.press("Try again");
     await locked.shows("The vault is empty.");
+  });
+
+  it("says in the import dialog that the account key changed, and imports once that is settled", async () => {
+    const { v, tab, pc } = await app();
+    fs.writeFileSync(path.join(pc.home, ".env"), "TOKEN=invented-value\nOTHER=left-out\n");
+    tab.press("Files");
+    tab.type("Folder path", pc.home);
+    tab.press("Scan files");
+    await tab.shows("Import to vault");
+    tab.press("Import to vault");
+    await vi.waitFor(() => expect(tab.dialog?.textContent).toContain("Import selected"));
+    tab.type("Project", "shop");
+    tab.tick("TOKEN");
+    await v.plant(c.generateKey());
+    tab.press("Import selected");
+    await vi.waitFor(() => expect(tab.dialog?.querySelector(".error")?.textContent).toMatch("account key"));
+    expect(tab.text).toContain("Account key changed");
+    expect(await v.mac.projects()).toEqual([]);
+    await v.plant(v.mac.accountKey);
+    tab.press("Import selected"); // still there, with what was chosen
+    await vi.waitFor(() => expect(tab.dialog?.textContent).toContain("1 imported into default/shop [dev]."));
   });
 
   it("turns to a tab by its shortcut", async () => {

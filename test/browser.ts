@@ -183,8 +183,9 @@ class El extends EventTarget {
   }
   all(): El[] { return this.nodes.flatMap((n) => (typeof n === "string" ? [] : [n, ...n.all()])); }
   querySelectorAll(selector: string): El[] {
-    const [, tag, cls, attr] = /(\w*)(?:\.([\w-]+))?(?:\[([\w-]+).*\])?$/.exec(selector)!;
-    return this.all().filter((e) => (!tag || e.tag === tag) && (!cls || e.className.split(" ").includes(cls)) && (!attr || e.attrs.has(attr)));
+    const any = selector.split(", ").map((one) => /(\w*)(?:\.([\w-]+))?(?:\[([\w-]+).*\])?(:enabled)?$/.exec(one)!);
+    return this.all().filter((e) => any.some(([, tag, cls, attr, enabled]) =>
+      (!tag || e.tag === tag) && (!cls || e.className.split(" ").includes(cls)) && (!attr || e.attrs.has(attr)) && !(enabled && e.disabled)));
   }
   querySelector(selector: string) { return this.querySelectorAll(selector)[0] ?? null; }
 }
