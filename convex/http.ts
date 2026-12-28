@@ -4,9 +4,16 @@ import type { ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { HEADER, MAX_SKEW_MS, NAME_RE, SLUG_RE, approvalString, deleteProjectString, revokeString, signingString } from "./lib/protocol";
+import { HEADER, MAX_SKEW_MS, NAME_RE, SLUG_RE, approvalString, ciString, deleteProjectString, revokeString, signingString } from "./lib/protocol";
 
-type Device = { _id: Id<"devices">; status: "pending" | "active" | "revoked"; name: string; kind?: "cli" | "browser"; accountWrap?: string };
+type Device = {
+  _id: Id<"devices">;
+  status: "pending" | "active" | "revoked";
+  name: string;
+  kind?: "cli" | "browser" | "ci";
+  accountWrap?: string;
+  ci?: { projectId: string; env: string; keyWrap?: string };
+};
 type Handler = (ctx: ActionCtx, req: { device: Device; body: any; url: URL }) => Promise<unknown>;
 
 const MAX_BODY = 512 * 1024;
@@ -91,8 +98,11 @@ async function requireOwner(ctx: ActionCtx) {
   if (!who || who.subject !== owner) throw new HttpError(401, "sign in with the vault owner's account");
 }
 
-/** Every route but bootstrap and enroll goes through here: a fresh, unreplayed signature from a known device. */
-function signed(handler: Handler, opts: { allowPending?: boolean } = {}) {
+/**
+ * Every route but bootstrap and enroll goes through here: a fresh, unreplayed signature from a known
+ * device. A CI identity is refused on every route except one marked `ci`, which refuses the others.
+ */
+function signed(handler: Handler, opts: { allowPending?: boolean; ci?: boolean } = {}) {
   return run(async (ctx, req) => {
     const url = new URL(req.url);
     const deviceId = req.headers.get(HEADER.device) ?? "";
@@ -108,6 +118,8 @@ function signed(handler: Handler, opts: { allowPending?: boolean } = {}) {
       throw new HttpError(401, "bad signature");
     if (device.status === "revoked") throw new HttpError(403, "device revoked");
     if (device.status === "pending" && !opts.allowPending) throw new HttpError(403, "device not approved yet");
+    if ((device.kind === "ci") !== (opts.ci ?? false))
+      throw new HttpError(403, device.kind === "ci" ? "a CI token can only read its own project and environment" : "only a CI token can use this");
     if (device.kind === "browser") await requireOwner(ctx);
     await ctx.runMutation(internal.vault.consumeNonce, { deviceId: device._id, nonce });
     let parsed: any = {};
@@ -186,12 +198,12 @@ route(
   "GET",
   "/v1/me",
   signed(
-    async (ctx, { device }) => {
+    async (ctx, { device, url }) => {
       const res: Record<string, unknown> = { deviceId: device._id, name: device.name, status: device.status };
       if (device.status === "active") res.accountWrap = device.accountWrap;
-      else {
-        // A pending device may self-approve with the recovery phrase. The wrap is useless without it:
-        // 24 words (256 bits) behind Argon2id.
+      if (device.status !== "active" || url.searchParams.get("recovery") === "1") {
+        // With the recovery phrase a pending device approves itself, and an active one checks the
+        // account key it was given. The wrap is useless without it: 24 words (256 bits) behind Argon2id.
         const acct = await ctx.runQuery(internal.vault.getAccount, {});
         res.recovery = acct && { wrap: acct.recoveryWrap, salt: acct.recoverySalt };
       }
@@ -235,6 +247,45 @@ route(
       throw new HttpError(403, "revocation not signed by the account key");
     await ctx.runMutation(internal.vault.revoke, { by: device._id, deviceId: target._id });
   }),
+);
+
+// A read-only identity for CI. It gets no copy of the account key, only the key of one project wrapped
+// under its token, and like approving a machine it needs the account key's signature.
+route(
+  "POST",
+  "/v1/ci",
+  signed(async (ctx, { device, body }) => {
+    const name = str(body.name, SLUG_RE, "name");
+    const projectId = str(body.projectId, /^[0-9a-f-]{36}$/, "projectId");
+    const env = str(body.env, SLUG_RE, "env");
+    if (!isB64(body.signPub, 100) || !isB64(body.keyWrap, 200) || !isB64(body.authSig, 200)) throw bad("invalid keys");
+    const acct = await ctx.runQuery(internal.vault.getAccount, {});
+    if (!acct || !verifySig(acct.authPub, ciString(name, body.signPub, projectId, env, body.keyWrap), body.authSig))
+      throw new HttpError(403, "CI identity not signed by the account key");
+    if (!(await ctx.runQuery(internal.vault.getProject, { projectId }))) throw new HttpError(404, "no such project");
+    return { deviceId: await ctx.runMutation(internal.vault.createCi, { by: device._id, name, signPub: body.signPub, projectId, env, keyWrap: body.keyWrap }) };
+  }),
+);
+
+// The one thing a CI identity can do. What it reads comes from its own row, never from the request.
+route(
+  "GET",
+  "/v1/ci/secrets",
+  signed(
+    async (ctx, { device }) => {
+      const { projectId, env, keyWrap } = device.ci!;
+      const project = await ctx.runQuery(internal.vault.getProject, { projectId });
+      if (!project || !keyWrap) throw new HttpError(404, "the project of this CI token is gone");
+      const slots = (await ctx.runQuery(internal.vault.latest, { projectId, env })) as { name: string; version: number; ciphertext: string | null }[];
+      return {
+        ...project,
+        env,
+        keyWrap,
+        secrets: slots.filter((x) => x.ciphertext !== null).map(({ name, version, ciphertext }) => ({ name, version, ciphertext })),
+      };
+    },
+    { ci: true },
+  ),
 );
 
 route("GET", "/v1/projects", signed(async (ctx) => ctx.runQuery(internal.vault.listProjects, {})));

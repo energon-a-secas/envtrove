@@ -2,7 +2,7 @@
 //   crypto_box_seal                 account key -> each device's X25519 key
 //   xchacha20poly1305_ietf (AEAD)   values, project keys, recovery wrap; associated data binds each ciphertext to its slot
 //   crypto_sign (Ed25519)           request signatures, approval signatures
-//   crypto_kdf_derive_from_key      account key -> auth signing seed, inventory HMAC key
+//   crypto_kdf_derive_from_key      account key -> auth signing seed, inventory HMAC key; CI token -> its two keys
 //   crypto_pwhash (Argon2id)        recovery phrase -> recovery key
 //   crypto_generichash (keyed)      drift and leak fingerprints
 import _sodium from "libsodium-wrappers-sumo";
@@ -65,6 +65,12 @@ export function accountAuthKeys(accountKey: Uint8Array): { pub: string; sec: str
   return { pub: toB64(kp.publicKey), sec: toB64(kp.privateKey) };
 }
 
+/** A CI token's two keys: one signs its requests, the other opens the project key wrapped for it. */
+export function ciKeys(seed: Uint8Array): { signPub: string; signSec: string; wrapKey: Uint8Array } {
+  const kp = s().crypto_sign_seed_keypair(s().crypto_kdf_derive_from_key(32, 1, "envtrovC", seed));
+  return { signPub: toB64(kp.publicKey), signSec: toB64(kp.privateKey), wrapKey: s().crypto_kdf_derive_from_key(32, 2, "envtrovC", seed) };
+}
+
 /** Key for fingerprints sent to the server. Derived from the account key, so the server cannot test guesses. */
 export function fingerprintKey(accountKey: Uint8Array): Uint8Array {
   return s().crypto_kdf_derive_from_key(32, 2, "envtrovH", accountKey);
@@ -98,6 +104,7 @@ export function aeadDecrypt(key: Uint8Array, b64: string, aad: string): Uint8Arr
 export const aad = {
   value: (projectId: string, env: string, name: string, version: number) => `envtrove-v1|value|${projectId}|${env}|${name}|${version}`,
   projectKey: (projectId: string, workspace: string, name: string) => `envtrove-v1|project|${projectId}|${workspace}|${name}`,
+  ci: (projectId: string, workspace: string, name: string, env: string) => `envtrove-v1|ci|${projectId}|${workspace}|${name}|${env}`,
   recovery: "envtrove-v1|recovery",
 };
 

@@ -34,5 +34,11 @@ export function deleteProjectString(projectId: string): string {
   return [PROTOCOL, "project.delete", projectId].join("\n");
 }
 
+/** What the account auth key signs to create a CI identity. Binds its key to one project and environment. */
+export function ciString(name: string, signPub: string, projectId: string, env: string, keyWrap: string): string {
+  const wrapHash = bytesToHex(sha256(utf8ToBytes(keyWrap)));
+  return [PROTOCOL, "ci.create", name, signPub, projectId, env, wrapHash].join("\n");
+}
+
 export const NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
 export const SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;

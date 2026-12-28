@@ -1,0 +1,12 @@
+name: envtrove
+description: Puts the envtrove command on the PATH, built from this commit with the dependency versions it pins.
+runs:
+  using: composite
+  steps:
+    # No install scripts run, and no secret is needed here: give ENVTROVE_TOKEN to the later steps only.
+    - shell: bash
+      run: |
+        cd "$GITHUB_ACTION_PATH"
+        npm ci --include=dev --ignore-scripts --no-audit --no-fund
+        npm run build
+        echo "$GITHUB_ACTION_PATH/scripts/bin" >> "$GITHUB_PATH"

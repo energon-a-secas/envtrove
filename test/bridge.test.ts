@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { handle } from "../src/app/bridge";
 import { RelayStore, parseKeys } from "../src/app/relay";
 import { generateDeviceKeys, ready } from "../src/core/crypto";
+import { create as createCiToken } from "../src/commands/ci";
 import { saveConfig } from "../src/core/config";
 import { Session } from "../src/core/session";
 import { BOOTSTRAP, URL_, backend, dumpDb, gitRepo, machine } from "./helpers";
@@ -143,7 +144,7 @@ describe("bridge operations", () => {
     const b = machine("bridge-b");
     b.use();
     const req = await ok("enroll", { url: URL_, name: "pc" });
-    expect(req.code).toMatch(/^[0-9A-F]{4}-[0-9A-F]{4}$/);
+    expect(req.code).toMatch(/^[0-9A-F]{4}(-[0-9A-F]{4}){3}$/);
     expect(await ok("state")).toMatchObject({ status: "pending", code: req.code });
     expect(await call("projects")).toMatchObject({ ok: false, code: "not-approved" });
     a.use();
@@ -156,8 +157,18 @@ describe("bridge operations", () => {
     a.use();
     expect(await call("revoke", { id: devs.find((d: any) => d.current).id })).toMatchObject({ ok: false, code: "bad-request" });
     expect(await ok("revoke", { id: req.deviceId })).toEqual({ name: "pc" });
+    expect(await call("revoke", { id: req.deviceId })).toEqual({ ok: false, error: `pc (${req.code}) is already revoked` });
     b.use();
     expect(await ok("state")).toMatchObject({ status: "revoked" });
+
+    // A CI token shows as what it can read, and never as the token itself.
+    a.use();
+    const ciToken = await createCiToken(await Session.open({ fetch }), "deploy", { workspace: "personal", projectName: "shop", env: "dev" });
+    const ci = (await ok("devices")).find((d: any) => d.name === "deploy");
+    expect(ci).toMatchObject({ kind: "ci", status: "active", reads: "personal/shop [dev]", current: false });
+    expect(devs.find((d: any) => d.current).reads).toBeNull();
+    expect(results.join("\n")).not.toContain(ciToken);
+    expect(await ok("revoke", { id: ci.id })).toEqual({ name: "deploy" });
 
     // Find, search and tidy report names to the vault and never values.
     a.use();
@@ -206,6 +217,42 @@ describe("bridge operations", () => {
 
     const all = results.join("\n") + (await dumpDb(t));
     for (const v of [SECRET, SECRET2]) expect(all).not.toContain(v);
+  });
+
+  it("tells a vault that was set up again from one that is unchanged, and settles it with the phrase", async () => {
+    const { t, fetch } = backend();
+    const op = (name: string, args: Record<string, unknown> = {}) => handle({ op: name, args }, { fetch }) as Promise<any>;
+    const mac = machine("bridge-first");
+    const pc = machine("bridge-second");
+    const again = async () => {
+      mac.use();
+      const { phrase } = (await op("setup", { url: URL_, bootstrapToken: BOOTSTRAP, name: "mac", replace: true })).data;
+      pc.use();
+      const { code } = (await op("enroll", { url: URL_, name: "pc", replace: true })).data;
+      mac.use();
+      expect(await op("approve", { code })).toMatchObject({ ok: true });
+      pc.use();
+      return phrase as string;
+    };
+    await again();
+    expect((await op("projects")).ok).toBe(true);
+    expect((await op("state")).data.status).toBe("active");
+    await t.run(async (ctx) => {
+      for (const tb of ["account", "devices"] as const) for (const r of await ctx.db.query(tb).collect()) await ctx.db.delete(r._id);
+    });
+    const phrase = await again(); // approved, but by a vault with another account key
+    expect((await op("state")).data.status).toBe("key-changed");
+    // The app moves to the recovery screen on this code, whichever operation meets it first.
+    const scan = { paths: [pc.home], maxDepth: 0 };
+    for (const [name, args] of [["projects"], ["devices"], ["machines"], ["find", scan], ["tidy", scan]] as const)
+      expect(await op(name, args)).toEqual({ ok: false, code: "key-changed", error: expect.stringMatching(/different account key.*Vault tab/) });
+    expect(await op("find", { ...scan, offline: true })).toMatchObject({ ok: true, data: { reported: false } });
+    // A vault out of reach is another matter: the scan stays on this machine.
+    const down = async () => Promise.reject(new TypeError("no answer"));
+    expect(await handle({ op: "find", args: scan }, { fetch: down })).toMatchObject({ ok: true, data: { reported: false } });
+    expect(await op("recover", { phrase })).toMatchObject({ ok: true });
+    expect((await op("state")).data.status).toBe("active");
+    expect((await op("projects")).ok).toBe(true);
   });
 
   it("keeps the sync tokens out of reach of a delete", async () => {

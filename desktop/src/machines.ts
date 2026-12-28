@@ -6,7 +6,7 @@ import { ago, busy, button, confirmBox, errorText, fill, h, table, toast, when }
 export function machinesView(): HTMLElement {
   const list = h("div", {});
   const gaps = h("div", {});
-  const code = h("input", { placeholder: "ABCD-EFGH", autocomplete: "off", spellcheck: "false", "aria-label": "Approval code" });
+  const code = h("input", { size: "24", placeholder: "3F9A-12BC-77D0-4E1B", autocomplete: "off", spellcheck: "false", "aria-label": "Approval code" });
   const msg = h("p", { role: "status" });
 
   const approveCode = async (c: string) => {
@@ -41,7 +41,7 @@ export function machinesView(): HTMLElement {
           devices.map((d) => [
             h("span", {}, d.name, d.current ? h("span", { class: "meta" }, " (this one)") : null),
             h("code", {}, d.code),
-            d.kind,
+            d.reads ? h("span", { title: "A CI token reads this and nothing else" }, `ci · ${d.reads}`) : d.kind,
             h("span", { class: d.status === "active" ? "ok" : d.status === "revoked" ? "error" : "meta" }, d.status),
             h("span", { title: when(d.createdAt) }, ago(d.createdAt)),
             d.lastSeenAt ? h("span", { title: when(d.lastSeenAt) }, ago(d.lastSeenAt)) : "never",
@@ -53,10 +53,18 @@ export function machinesView(): HTMLElement {
               d.status === "pending" ? h("span", { class: "meta" }, "type its code above") : null,
               d.status !== "revoked" && !d.current
                 ? button("Revoke", (b) => void busy(b, async () => {
-                    if (!(await confirmBox(`Revoke ${d.name}?`, `${d.name} can no longer read or change the vault. Values it already pulled stay on that machine; rotate the important ones.`, "Revoke", true))) return;
-                    await api.revoke(d.id);
-                    toast(`Revoked ${d.name}.`);
-                    await load();
+                    const text = d.reads
+                      ? `CI jobs that use this token stop working. If it leaked, rotate the values of ${d.reads}.`
+                      : d.status === "pending"
+                        ? `${d.name} is still waiting for approval and never had the vault's key.`
+                        : `${d.name} can no longer read or change the vault. Values it already pulled stay on that machine; rotate the important ones.`;
+                    if (!(await confirmBox(`Revoke ${d.name}?`, text, "Revoke", true))) return;
+                    try {
+                      await api.revoke(d.id);
+                      toast(`Revoked ${d.name}.`);
+                    } finally {
+                      await load(); // also when it was revoked elsewhere, so the row says so
+                    }
                   }), "small danger", { "aria-label": `Revoke ${d.name}` })
                 : null,
             ),

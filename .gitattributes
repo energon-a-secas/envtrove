@@ -1,0 +1,3 @@
+# Run by sh and cmd on a GitHub Actions runner, whatever git's line ending setting there.
+scripts/bin/envtrove text eol=lf
+scripts/bin/envtrove.cmd text eol=crlf

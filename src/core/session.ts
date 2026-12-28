@@ -1,8 +1,9 @@
 // An unlocked vault on this machine: device keys from the keychain, account key unwrapped from
 // the server's sealed copy. Nothing here writes plaintext to disk.
 import { Api, q, type Fetch } from "./api.js";
-import { deleteProjectString } from "../../convex/lib/protocol.js";
-import { loadConfig, type Config } from "./config.js";
+import { approvalString, deleteProjectString } from "../../convex/lib/protocol.js";
+import { knownAccount, loadConfig, rememberAccount, type Config } from "./config.js";
+import { TOKEN_VAR } from "./ci.js";
 import * as c from "./crypto.js";
 import { keyAccount, keyStore } from "./keystore.js";
 
@@ -20,6 +21,52 @@ export interface SecretSlot {
   createdAt: number;
 }
 
+/**
+ * Opens the account key the vault holds for this device, and checks that it is the one the device
+ * already knew. Sealing needs only the device's public key, so whoever can edit the deployment
+ * could put a key of their own there, and everything written afterwards would be readable to them.
+ */
+export function checkedAccountKey(keys: c.DeviceKeys, accountWrap: string, known: string | undefined): { accountKey: Uint8Array; accountPub: string } {
+  const accountKey = c.openSealed(keys, accountWrap);
+  const accountPub = c.accountAuthKeys(accountKey).pub;
+  if (known && known !== accountPub) throw new AccountKeyChanged();
+  return { accountKey, accountPub };
+}
+
+export class AccountKeyChanged extends Error {
+  constructor() {
+    super(
+      "the vault sent a different account key than the one this device knows, so nothing was read or written. If you did not set the vault up again yourself, someone changed it on the deployment. If you did, confirm its new recovery phrase on this device (on the command line, `envtrove recover`)",
+    );
+  }
+}
+
+/**
+ * The recovery phrase proves which account key is the vault's own. This device remembers that one
+ * before anything else happens, then approves itself, or, when the vault says it is approved
+ * already, checks the key it was given.
+ */
+export async function recoverWith(phrase: string, api: Api, keys: c.DeviceKeys, deviceId: string, remember: (accountPub: string) => void): Promise<void> {
+  const me = await api.get<{ status: string; accountWrap?: string; recovery?: { wrap: string; salt: string } }>("/v1/me?recovery=1");
+  if (!me.recovery) throw new Error("the vault sent nothing to check the phrase against. If its backend is older than this envtrove, run `npx convex deploy` from an up-to-date checkout");
+  const accountKey = c.unwrapWithRecovery(phrase, me.recovery.salt, me.recovery.wrap);
+  const auth = c.accountAuthKeys(accountKey);
+  remember(auth.pub);
+  if (me.status === "active") {
+    try {
+      checkedAccountKey(keys, me.accountWrap ?? "", auth.pub);
+      return;
+    } catch {
+      throw new Error(
+        "the phrase is right, but the vault holds another account key for this device, so someone changed it on the deployment. Add this device again and approve it with the phrase (on the command line, `envtrove enroll --url ... --recover`)",
+      );
+    }
+  }
+  const accountWrap = c.sealTo(keys.boxPub, accountKey);
+  const authSig = c.sign(auth.sec, approvalString(deviceId, keys.signPub, keys.boxPub, accountWrap));
+  await api.post("/v1/devices/approve", { deviceId, accountWrap, authSig });
+}
+
 export class Session {
   private projectKeys = new Map<string, Uint8Array>();
   private projectsCache?: Project[];
@@ -34,13 +81,20 @@ export class Session {
   static async open(opts: { fetch?: Fetch; cfg?: Config } = {}): Promise<Session> {
     await c.ready();
     const cfg = opts.cfg ?? loadConfig();
-    if (!cfg.url || !cfg.deviceId) throw new Error("this machine is not set up yet: run `envtrove setup` (first machine) or `envtrove enroll`");
+    if (!cfg.url || !cfg.deviceId)
+      throw new Error(
+        process.env[TOKEN_VAR]
+          ? `${TOKEN_VAR} works with \`run\`, \`pull\`, \`get\` and \`ci mask\` only; anything else needs an enrolled machine`
+          : "this machine is not set up yet: run `envtrove setup` (first machine) or `envtrove enroll`",
+      );
     const keys = await keyStore().load(keyAccount(cfg.url));
     if (!keys) throw new Error("device keys are missing from the keychain; enroll this machine again with `envtrove enroll`");
     const api = new Api(cfg.url, { deviceId: cfg.deviceId, signSec: keys.signSec }, opts.fetch);
     const me = await api.get<{ status: string; accountWrap?: string }>("/v1/me");
     if (me.status !== "active" || !me.accountWrap) throw new Error(`this device is ${me.status}; approve it from another device or with \`envtrove recover\``);
-    return new Session(cfg, api, keys, c.openSealed(keys, me.accountWrap));
+    const { accountKey, accountPub } = checkedAccountKey(keys, me.accountWrap, knownAccount(cfg.url));
+    rememberAccount(cfg.url, accountPub);
+    return new Session(cfg, api, keys, accountKey);
   }
 
   get fingerprintKey() {

@@ -11,12 +11,18 @@ export class AppError extends Error {
   }
 }
 
+let onKeyChanged = (_askedAt: number) => {};
+/** `fn` runs when an operation finds that the vault's account key changed, with the time (performance.now) it was asked for. */
+export const whenKeyChanged = (fn: (askedAt: number) => void) => void (onKeyChanged = fn);
+
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const askedAt = performance.now();
   try {
     return await invoke<T>(cmd, args);
   } catch (e) {
     if (e && typeof e === "object" && "message" in e) {
       const err = e as { message: unknown; code?: unknown };
+      if (err.code === "key-changed") onKeyChanged(askedAt);
       throw new AppError(String(err.message), typeof err.code === "string" ? err.code : undefined);
     }
     throw new AppError(String(e));
@@ -26,7 +32,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 const vault = <T>(op: string, args: Record<string, unknown> = {}) => call<T>("vault", { op, args });
 
 /** "error" is the app's own: the state could not be checked for another reason (the keychain, say). */
-export type Status = "none" | "no-keys" | "pending" | "active" | "revoked" | "unknown" | "unreachable" | "error";
+export type Status = "none" | "no-keys" | "pending" | "active" | "revoked" | "unknown" | "key-changed" | "unreachable" | "error";
 export interface State {
   status: Status;
   url?: string;
@@ -56,7 +62,7 @@ export interface FindResult { scope: string; starts: string[]; reported: boolean
 export interface SearchResult { source: "local" | "all-machines"; indexedAt: number | null; rows: { name: string; file: string; machine?: string }[] }
 export interface Finding { kind: string; severity: "error" | "warn" | "info"; message: string; files: string[] }
 export interface TidyResult { scope: string; starts: string[]; reported: boolean; files: number; findings: Finding[] }
-export interface Device { id: string; code: string; name: string; kind: string; status: string; createdAt: number; lastSeenAt: number | null; current: boolean }
+export interface Device { id: string; code: string; name: string; kind: string; reads: string | null; status: string; createdAt: number; lastSeenAt: number | null; current: boolean }
 export interface MachineGaps { device: string; reportedAt: number; repos: number; envFiles: number; gaps: string[] }
 export interface Settings { checkUpdates: boolean }
 export interface AppInfo { version: string; os: string; arch: string; logsDir: string | null; updatesConfigured: boolean; settings: Settings }

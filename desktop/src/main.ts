@@ -2,7 +2,7 @@
 // app's settings. Everything goes through ./api; nothing here stores a value.
 import { libraryView } from "./library";
 import { CircleHelp, HardDrive, Vault, FolderSearch, Monitor, Settings2, Layers, RefreshCw } from "lucide";
-import { api, type AppInfo, type EngineInfo, type State, type UpdateInfo } from "./api";
+import { api, whenKeyChanged, type AppInfo, type EngineInfo, type State, type UpdateInfo } from "./api";
 import { filesView } from "./files";
 import { machinesView } from "./machines";
 import { onboardingView } from "./onboarding";
@@ -46,7 +46,7 @@ function renderNav() {
   nav.append(tour);
   const s = app.state;
   const host = s.url ? s.url.replace(/^https?:\/\//, "") : "";
-  const word: Record<string, string> = { none: "not connected", active: "connected", pending: "waiting for approval", "no-keys": "keys missing", revoked: "revoked", unknown: "not in the vault", unreachable: "offline", error: "cannot check" };
+  const word: Record<string, string> = { none: "not connected", active: "connected", pending: "waiting for approval", "no-keys": "keys missing", revoked: "revoked", unknown: "not in the vault", "key-changed": "account key changed", unreachable: "offline", error: "cannot check" };
   status.replaceChildren(
     h("span", { class: `dot ${s.status}` }),
     h("span", {}, s.status === "none" ? "Not connected" : (word[s.status] ?? s.status).replace(/^./, c => c.toUpperCase())),
@@ -81,7 +81,7 @@ function show(tab: Tab, projectId?: string, env?: string) {
   if (tab === "library") view = libraryView(() => show("files"), projectId);
   else if (tab === "files") view = discovery ??= filesView({ openLibrary: path => show("library", path), state: s, engine: app.engine, reloadEngine, openVault: (id, e) => show("vault", id, e) });
   else if (tab === "settings" && app.info) view = settingsView({ info: app.info, engine: app.engine, state: s, checkNow: checkUpdates });
-  else if (tab === "machines") view = s.status === "active" ? machinesView() : h("section", { class: "panel" }, h("h2", {}, "Connect a vault to see machines"), h("p", {}, "Approve devices and review which projects need attention across your machines."), button("Connect vault", () => show("vault")));
+  else if (tab === "machines") view = s.status === "active" ? machinesView() : s.status === "key-changed" ? h("section", { class: "panel" }, h("h2", {}, "This vault's account key changed"), h("p", {}, "Nothing is read or written until you check it with the recovery phrase."), button("Check it in the Vault tab", () => show("vault"))) : h("section", { class: "panel" }, h("h2", {}, "Connect a vault to see machines"), h("p", {}, "Approve devices and review which projects need attention across your machines."), button("Connect vault", () => show("vault")));
   else if (tab === "vault") view = s.status === "active" ? vaultView({ projectId, env, discover: () => show("files"), defaultEnv: app.engine?.defaultEnv ?? "dev" }) : onboardingView(s, () => void refresh());
   else view = h("p", { class: "loading" }, "Loading...");
   const title = { library: "Local library", files: "File discovery", vault: "Credential vault", machines: "Machines", settings: "Settings" };
@@ -102,27 +102,53 @@ async function reloadEngine(): Promise<EngineInfo | null> {
   return app.engine;
 }
 
+// Set up, but the state could not be read. A vault that answered with an error (a deleted
+// deployment, a bad signature) shows as unreachable, which offers to connect anew; anything
+// else (a keychain that said no) only offers to try again. Never the first-run forms.
+function unread(reason: unknown): State {
+  const code = codeOf(reason);
+  const vault = code === "vault-error" || code === "unreachable" || code === "timeout";
+  return { status: vault ? "unreachable" : "error", url: app.engine?.url ?? undefined, deviceId: app.engine?.deviceId ?? undefined, error: errorText(reason) };
+}
+
+// Of the latest refresh: when it asked for the state, and whether a warning has come since.
+let stateAskedAt = 0;
+let warned = false;
+// Any operation can be the first to see it. The Files tab stays as it is: it works without the vault.
+whenKeyChanged(async (askedAt) => {
+  const read = stateAskedAt;
+  let now: State = { ...app.state, status: "key-changed" };
+  if (askedAt < read) {
+    // A recovery may lie between the two, so the vault says how it stands now.
+    now = await api.state().catch(unread);
+    if (now.status === "active" || read !== stateAskedAt) return;
+  }
+  if (app.state.status !== "active") return;
+  warned = true;
+  app.state = now;
+  if (app.tab === "vault" || app.tab === "machines") show(app.tab);
+  else renderNav();
+});
+
 let started = false;
 async function refresh() {
   maskAll();
   discovery = undefined;
   discoveryScroll = 0;
-  main.replaceChildren(h("p", { class: "loading" }, "Loading..."));
+  const loading = h("p", { class: "loading" }, "Loading...");
+  main.replaceChildren(loading);
+  const asked = (stateAskedAt = performance.now());
+  warned = false;
   // Both finish before deciding, so the decision reads this refresh's engine info.
   const [state] = await Promise.allSettled([api.state(), reloadEngine()]);
+  if (asked !== stateAskedAt) return; // the refresh after this one draws
+  if (warned) return void (loading.isConnected && show(app.tab)); // newer than this answer
   if (state.status === "fulfilled") app.state = state.value;
   else if (!app.engine?.url) {
     renderNav();
     main.replaceChildren(problem(state.reason, () => void refresh()));
     return;
-  } else {
-    // Set up, but the state could not be read. A vault that answered with an error (a deleted
-    // deployment, a bad signature) shows as unreachable, which offers to connect anew; anything
-    // else (a keychain that said no) only offers to try again. Never the first-run forms.
-    const code = codeOf(state.reason);
-    const vault = code === "vault-error" || code === "unreachable" || code === "timeout";
-    app.state = { status: vault ? "unreachable" : "error", url: app.engine.url, deviceId: app.engine.deviceId ?? undefined, error: errorText(state.reason) };
-  }
+  } else app.state = unread(state.reason);
   if (app.tab === "files" && !started && app.state.status !== "none") app.tab = "vault";
   started = true;
   show(app.tab);

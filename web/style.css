@@ -30,6 +30,7 @@ button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid v
 button.small { padding: 3px 9px; font-size: .85rem; background: transparent; color: var(--text); border-color: var(--line); }
 button.link { background: none; border: 0; color: var(--accent); padding: 4px 0; text-decoration: underline; }
 button.danger { border-color: var(--danger); color: var(--danger); background: transparent; }
+button:disabled { opacity: .55; cursor: default; }
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 pre { background: var(--bg); border: 1px solid var(--line); padding: 10px 12px; border-radius: 8px; overflow-x: auto; }
@@ -57,9 +58,10 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; }
 dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); width: min(560px, 100% - 32px); }
 dialog::backdrop { background: rgb(0 0 0 / .5); }
 menu { display: flex; justify-content: flex-end; padding: 0; }
-.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; box-shadow: 0 6px 24px rgb(0 0 0 / .3); }
+.toasts { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; width: max-content; max-width: 92%; z-index: 6; pointer-events: none; }
+.toast { pointer-events: auto; overflow-wrap: anywhere; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; box-shadow: 0 6px 24px rgb(0 0 0 / .3); }
 .toast.error { border-color: var(--danger); }
-@media (prefers-reduced-motion: no-preference) { .toast { animation: rise .2s ease-out; } @keyframes rise { from { transform: translate(-50%, 8px); opacity: 0; } } }
+@media (prefers-reduced-motion: no-preference) { .toast { animation: rise .2s ease-out; } @keyframes rise { from { transform: translateY(8px); opacity: 0; } } }
 
 /* Vault dashboard. The desktop shell shares the form and table primitives above. */
 .dashboard {
@@ -88,6 +90,7 @@ menu { display: flex; justify-content: flex-end; padding: 0; }
 .dashboard summary { cursor:pointer; color:var(--accent); padding:10px 0; }
 .dashboard input, .dashboard textarea { font-size:16px; min-width:0; }
 .dashboard label { font-size:14px; font-weight:550; color:var(--text); }
+.dashboard button.small, .dashboard td[data-label=Status] { white-space:nowrap; }
 .dashboard small { color:var(--muted); font-weight:400; font-size:13px; }
 .dashboard button { min-height:40px; font-weight:550; }
 .dashboard button:not(.danger,.link,.small,.lock,.envs button) { background:#087458; border-color:#087458; color:white; }
@@ -111,7 +114,6 @@ menu { display: flex; justify-content: flex-end; padding: 0; }
 .dashboard td { vertical-align:middle; font-size:14px; }
 .dashboard .detail td:last-child { width:155px; }
 .dashboard .row label { flex:1 1 200px; min-width:0; margin-bottom:4px; }
-.dashboard .toast { z-index:6; width:max-content; max-width:92%; }
 .dashboard dialog { padding:20px; }
 .dashboard menu { flex-wrap:wrap; }
 @media(max-width:760px) {

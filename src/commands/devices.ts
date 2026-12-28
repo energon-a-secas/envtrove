@@ -1,26 +1,20 @@
 import os from "node:os";
 import type { Command } from "commander";
-import { Api, type Fetch } from "../core/api.js";
-import { loadConfig, saveConfig } from "../core/config.js";
+import { Api, vaultUrl, type Fetch } from "../core/api.js";
+import { loadConfig, rememberAccount, saveConfig } from "../core/config.js";
 import { approvalString, revokeString } from "../../convex/lib/protocol.js";
+import { deviceCode, isCodeOf, pendingByCode, scopeLabel, type Scope } from "../core/code.js";
 import * as c from "../core/crypto.js";
 import { keyAccount, keyStore } from "../core/keystore.js";
-import { Session } from "../core/session.js";
-import { ago, ask, deviceCode, err, out, table } from "../core/ui.js";
+import { recoverWith, Session } from "../core/session.js";
+import { ago, ask, err, out, table } from "../core/ui.js";
 
 const defaultName = () => os.hostname().replace(/[^A-Za-z0-9_.-]/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 64) || "device";
-
-function normaliseUrl(url: string): string {
-  const u = new URL(url);
-  if (u.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(u.hostname)) throw new Error("the vault URL must be https");
-  if (u.hostname.endsWith(".convex.cloud")) throw new Error("use the HTTP actions URL, which ends in .convex.site, not .convex.cloud");
-  return u.origin;
-}
 
 /** First machine: create the account key, recovery phrase and the vault itself. */
 export async function setup(opts: { url: string; name?: string; bootstrapToken?: string; fetch?: Fetch }) {
   await c.ready();
-  const url = normaliseUrl(opts.url);
+  const url = vaultUrl(opts.url);
   const token = opts.bootstrapToken ?? process.env.ENVTROVE_BOOTSTRAP_TOKEN;
   if (!token) throw new Error("pass --bootstrap-token or set ENVTROVE_BOOTSTRAP_TOKEN (the value you set on the deployment)");
   const name = opts.name ?? defaultName();
@@ -42,13 +36,14 @@ export async function setup(opts: { url: string; name?: string; bootstrapToken?:
   await keyStore().save(keyAccount(url), keys);
   const cfg = loadConfig();
   saveConfig({ ...cfg, url, deviceId, deviceName: name });
+  rememberAccount(url, c.accountAuthKeys(accountKey).pub);
   return { deviceId, phrase, name };
 }
 
 /** Another machine: register its keys, then wait for approval or self-approve with the recovery phrase. */
 export async function enrollRequest(opts: { url: string; name?: string; fetch?: Fetch }) {
   await c.ready();
-  const url = normaliseUrl(opts.url);
+  const url = vaultUrl(opts.url);
   const name = opts.name ?? defaultName();
   const keys = c.generateDeviceKeys();
   const { deviceId } = await new Api(url, undefined, opts.fetch).post<{ deviceId: string }>("/v1/enroll", {
@@ -57,8 +52,9 @@ export async function enrollRequest(opts: { url: string; name?: string; fetch?: 
     boxPub: keys.boxPub,
   });
   await keyStore().save(keyAccount(url), keys);
+  // What this machine knows about the vault's account key stays: joining again does not vouch for a new one.
   saveConfig({ ...loadConfig(), url, deviceId, deviceName: name });
-  return { deviceId, code: deviceCode(keys.signPub), keys, url };
+  return { deviceId, code: deviceCode(keys), keys, url };
 }
 
 export async function recoverSelf(phrase: string, opts: { fetch?: Fetch } = {}) {
@@ -68,22 +64,24 @@ export async function recoverSelf(phrase: string, opts: { fetch?: Fetch } = {}) 
   const keys = await keyStore().load(keyAccount(cfg.url));
   if (!keys) throw new Error("device keys missing; run `envtrove enroll` again");
   const api = new Api(cfg.url, { deviceId: cfg.deviceId, signSec: keys.signSec }, opts.fetch);
-  const me = await api.get<{ status: string; recovery?: { wrap: string; salt: string } }>("/v1/me");
-  if (me.status === "active") return;
-  if (!me.recovery) throw new Error("the vault has no recovery wrap");
-  const accountKey = c.unwrapWithRecovery(phrase, me.recovery.salt, me.recovery.wrap);
-  const accountWrap = c.sealTo(keys.boxPub, accountKey);
-  const authSig = c.sign(c.accountAuthKeys(accountKey).sec, approvalString(cfg.deviceId, keys.signPub, keys.boxPub, accountWrap));
-  await api.post("/v1/devices/approve", { deviceId: cfg.deviceId, accountWrap, authSig });
+  await recoverWith(phrase, api, keys, cfg.deviceId, (pub) => rememberAccount(cfg.url!, pub));
 }
 
-type DeviceRow = { id: string; name: string; status: string; signPub: string; boxPub: string; createdAt: number; lastSeenAt: number | null };
+export type DeviceRow = {
+  id: string;
+  name: string;
+  kind?: string;
+  status: string;
+  signPub: string;
+  boxPub: string;
+  createdAt: number;
+  lastSeenAt: number | null;
+  scope?: Scope; // CI identities only
+};
 
-export async function approve(s: Session, codeOrId: string) {
-  const devices = await s.api.get<DeviceRow[]>("/v1/devices");
-  const want = codeOrId.toUpperCase();
-  const d = devices.find((x) => x.status === "pending" && (x.id === codeOrId || deviceCode(x.signPub) === want));
-  if (!d) throw new Error(`no pending device matches ${codeOrId}; run \`envtrove devices\``);
+
+export async function approve(s: Session, code: string) {
+  const d = pendingByCode(await s.api.get<DeviceRow[]>("/v1/devices"), code);
   const accountWrap = c.sealTo(d.boxPub, s.accountKey);
   const authSig = c.sign(c.accountAuthKeys(s.accountKey).sec, approvalString(d.id, d.signPub, d.boxPub, accountWrap));
   await s.api.post("/v1/devices/approve", { deviceId: d.id, accountWrap, authSig });
@@ -91,9 +89,12 @@ export async function approve(s: Session, codeOrId: string) {
 }
 
 export async function revoke(s: Session, codeOrId: string) {
-  const devices = await s.api.get<DeviceRow[]>("/v1/devices");
-  const d = devices.find((x) => x.id === codeOrId || deviceCode(x.signPub) === codeOrId.toUpperCase() || x.name === codeOrId);
-  if (!d) throw new Error(`no device matches ${codeOrId}`);
+  const all = (await s.api.get<DeviceRow[]>("/v1/devices")).filter((x) => x.id === codeOrId || isCodeOf(x, codeOrId) || x.name === codeOrId);
+  // Names come back into use, so an old revoked row must not stand in for the one still working.
+  const live = all.filter((x) => x.status !== "revoked");
+  if (live.length > 1) throw new Error(`${live.length} devices are called ${codeOrId}; revoke by the code \`envtrove devices\` shows`);
+  const d = live[0];
+  if (!d) throw new Error(all.length ? `${all[0].name} (${deviceCode(all[0])}) is already revoked` : `no device matches ${codeOrId}`);
   await s.api.post("/v1/devices/revoke", { deviceId: d.id, authSig: c.sign(c.accountAuthKeys(s.accountKey).sec, revokeString(d.id)) });
   return d;
 }
@@ -132,7 +133,7 @@ export function register(program: Command) {
         out("This machine is enrolled.");
         return;
       }
-      out(`Requested. On an enrolled machine run:\n\n  envtrove approve ${r.code}\n\nand check it shows the same code: ${r.code}`);
+      out(`Requested. On an enrolled machine run:\n\n  envtrove approve ${r.code}\n\nType the code from this screen; approve refuses any other machine. Envtrove 0.2.0-rc.4 and older\ncannot approve it: update the other machine first, or use --recover.`);
       if (!o.wait) return;
       err("Waiting for approval (Ctrl+C to stop; `envtrove recover` also works later)...");
       const api = new Api(r.url, { deviceId: r.deviceId, signSec: r.keys.signSec });
@@ -147,7 +148,7 @@ export function register(program: Command) {
 
   program
     .command("recover")
-    .description("approve this pending machine with the recovery phrase")
+    .description("approve this machine with the recovery phrase, or check the account key of one that is approved")
     .action(async () => {
       await recoverSelf(await ask("Recovery phrase: ", { hidden: true }));
       out("This machine is enrolled.");
@@ -155,14 +156,21 @@ export function register(program: Command) {
 
   program
     .command("devices")
-    .description("list machines enrolled in the vault")
+    .description("list the machines and CI tokens of the vault")
     .action(async () => {
       const s = await Session.open();
       const rows = await s.api.get<DeviceRow[]>("/v1/devices");
       out(
         table([
-          ["CODE", "NAME", "STATUS", "LAST SEEN", "ID"],
-          ...rows.map((d) => [deviceCode(d.signPub), d.name + (d.id === s.cfg.deviceId ? " (this)" : ""), d.status, d.lastSeenAt ? ago(d.lastSeenAt) : "never", d.id]),
+          ["CODE", "NAME", "STATUS", "LAST SEEN", "READS", "ID"],
+          ...rows.map((d) => [
+            deviceCode(d),
+            d.name + (d.id === s.cfg.deviceId ? " (this)" : ""),
+            d.status,
+            d.lastSeenAt ? ago(d.lastSeenAt) : "never",
+            scopeLabel(d) ?? (d.status === "active" ? "everything" : "nothing"),
+            d.id,
+          ]),
         ]),
       );
     });
@@ -177,9 +185,15 @@ export function register(program: Command) {
 
   program
     .command("revoke <device>")
-    .description("revoke a machine (by code, name or id)")
+    .description("revoke a machine or a CI token (by code, name or id)")
     .action(async (dev) => {
       const d = await revoke(await Session.open(), dev);
-      out(`Revoked ${d.name}. It held the account key, so rotate any secret you think it could have read.`);
+      const scope = scopeLabel(d);
+      const after = scope
+        ? `If its token leaked, rotate the values of ${scope}.`
+        : d.status === "pending"
+          ? "It was still waiting for approval and never had the account key."
+          : "It held the account key, so rotate any secret you think it could have read.";
+      out(`Revoked ${d.name}. ${after}`);
     });
 }

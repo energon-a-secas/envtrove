@@ -10,7 +10,7 @@ import { Session } from "../core/session.js";
 import type { Fetch } from "../core/api.js";
 import { err, out } from "../core/ui.js";
 
-const MIN_LEN = 8; // shorter values (ports, booleans, "dev") would match everywhere
+export const MIN_LEN = 8; // shorter values (ports, booleans, "dev") would match everywhere
 
 export interface Leak {
   file: string;

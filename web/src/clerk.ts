@@ -32,8 +32,11 @@ export function loadClerk(publishableKey: string): Promise<any> {
     s.onerror = () => reject(new Error("could not load Clerk; check the publishable key and the page's CSP"));
     document.head.appendChild(s);
   });
+  loading.catch(() => (loading = null)); // so that "Retry" asks again
   return loading;
 }
+/** Whether this page has asked for Clerk. A page has one Clerk at most: another key, or none, needs a reload. */
+export const clerkAsked = () => !!document.querySelector("script[data-clerk-publishable-key]");
 
 /** A Convex token from the "convex" JWT template, or null when signed out. */
 export async function clerkToken(): Promise<string | null> {

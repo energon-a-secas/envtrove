@@ -25,8 +25,11 @@ export const ago = (ms: number) => {
   return `${Math.round(s / 86400)}d ago`;
 };
 
+/** Messages stack, newest last. The same one again replaces the first. */
 export function toast(msg: string, kind: "ok" | "error" = "ok") {
   const t = h("div", { class: `toast ${kind}`, role: kind === "error" ? "alert" : "status" }, msg);
-  document.body.append(t);
+  const stack = document.querySelector(".toasts") ?? document.body.appendChild(h("div", { class: "toasts" }));
+  stack.querySelectorAll(".toast").forEach((old) => old.textContent === msg && old.remove());
+  stack.append(t);
   setTimeout(() => t.remove(), kind === "error" ? 8000 : 3500);
 }

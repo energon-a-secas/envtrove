@@ -6,14 +6,14 @@ import os from "node:os";
 import path from "node:path";
 import { Api, ApiError, type Fetch } from "../core/api.js";
 import { configDir, cacheDir, expandPath } from "../core/paths.js";
-import { loadConfig, rootPaths, saveConfig, type Config } from "../core/config.js";
+import { knownAccount, loadConfig, rootPaths, saveConfig, type Config } from "../core/config.js";
 import * as c from "../core/crypto.js";
 import { readInventory, parseRemote } from "../core/inventory.js";
 import { keyAccount, keyStore } from "../core/keystore.js";
 import { findRepoRoot, resolveLink } from "../core/repo.js";
-import { Session, type Project } from "../core/session.js";
-import { deviceCode } from "../core/ui.js";
-import { approve, enrollRequest, recoverSelf, revoke, setup } from "../commands/devices.js";
+import { AccountKeyChanged, checkedAccountKey, Session, type Project } from "../core/session.js";
+import { deviceCode, scopeLabel } from "../core/code.js";
+import { approve, enrollRequest, recoverSelf, revoke, setup, type DeviceRow } from "../commands/devices.js";
 import { findFiles, tidy } from "../commands/files.js";
 import { pull } from "../commands/secrets.js";
 import { localLibrary } from "./library.js";
@@ -92,13 +92,14 @@ async function open(ctx: BridgeContext): Promise<Session> {
   }
 }
 
-/** Find and tidy report to the vault when the machine is enrolled, like the CLI; offline otherwise. */
+/** Find and tidy report to the vault when the machine is enrolled, like the CLI; offline otherwise. A changed account key is not "offline": the person asked to share and has to know. */
 async function maybeOpen(ctx: BridgeContext, offline: boolean): Promise<Session | undefined> {
   const cfg = loadConfig();
   if (offline || !cfg.url || !cfg.deviceId) return undefined;
   try {
     return await Session.open({ cfg, fetch: ctx.fetch });
-  } catch {
+  } catch (e) {
+    if (e instanceof AccountKeyChanged) throw e;
     return undefined;
   }
 }
@@ -110,8 +111,6 @@ async function projectById(s: Session, projectId: string): Promise<Project> {
 }
 
 const INTEGRATIONS = (p: Project) => p.workspace === "envtrove" && p.name === "integrations";
-
-type DeviceRow = { id: string; name: string; kind?: string; status: string; signPub: string; createdAt: number; lastSeenAt: number | null };
 
 function reviewedValues(args: Args): Map<string, string> {
   const source = str(args, "path");
@@ -145,6 +144,16 @@ function reviewedValues(args: Args): Map<string, string> {
   return new Map(names.map(name => [name, values.get(name)!]));
 }
 
+/** Whether the vault sent another account key than the one this machine knows. Any other trouble is left to the operation that meets it. */
+function keyChanged(keys: c.DeviceKeys, accountWrap: string, url: string): boolean {
+  try {
+    checkedAccountKey(keys, accountWrap, knownAccount(url));
+    return false;
+  } catch (e) {
+    return e instanceof AccountKeyChanged;
+  }
+}
+
 // ---- operations ----
 
 export const ops: Record<string, Op> = {
@@ -171,10 +180,10 @@ export const ops: Record<string, Op> = {
     const base = { url: cfg.url, deviceId: cfg.deviceId, deviceName: cfg.deviceName ?? null };
     const keys = await keyStore().load(keyAccount(cfg.url));
     if (!keys) return { ...base, status: "no-keys" };
-    const code = deviceCode(keys.signPub);
+    const code = deviceCode(keys);
     try {
-      const me = await new Api(cfg.url, { deviceId: cfg.deviceId, signSec: keys.signSec }, ctx.fetch).get<{ status: string }>("/v1/me");
-      return { ...base, code, status: me.status };
+      const me = await new Api(cfg.url, { deviceId: cfg.deviceId, signSec: keys.signSec }, ctx.fetch).get<{ status: string; accountWrap?: string }>("/v1/me");
+      return { ...base, code, status: me.accountWrap && keyChanged(keys, me.accountWrap, cfg.url) ? "key-changed" : me.status };
     } catch (e) {
       if (e instanceof ApiError && e.status === 403 && /revoked/.test(e.message)) return { ...base, code, status: "revoked" };
       if (e instanceof ApiError && e.status === 401 && /unknown device/.test(e.message)) return { ...base, code, status: "unknown" };
@@ -412,9 +421,10 @@ export const ops: Record<string, Op> = {
     const rows = await s.api.get<DeviceRow[]>("/v1/devices");
     return rows.map((d) => ({
       id: d.id,
-      code: deviceCode(d.signPub),
+      code: deviceCode(d),
       name: d.name,
       kind: d.kind ?? "cli",
+      reads: scopeLabel(d),
       status: d.status,
       createdAt: d.createdAt,
       lastSeenAt: d.lastSeenAt,
@@ -461,9 +471,11 @@ function refuseIfEnrolled(args: Args) {
     throw new BridgeError("bad-request", `this machine is already set up for ${cfg.url}; pass replace to start over`);
 }
 
-/** Known failures become codes the app can act on; the message is kept as the CLI words it. */
+/** Known failures become codes the app can act on; the message is kept as the CLI words it, unless it names a command. */
 function classify(e: unknown): { error: string; code?: ErrorCode } {
   if (e instanceof BridgeError) return { error: e.message, code: e.code };
+  if (e instanceof AccountKeyChanged)
+    return { error: "the vault sent a different account key than the one this machine knows, so nothing was read or written. The Vault tab says what to do", code: "key-changed" };
   const msg = e instanceof Error ? e.message : String(e);
   if (e instanceof ApiError) return { error: `vault: ${msg}`, code: e.status === 0 ? "unreachable" : "vault-error" };
   if (/is not git-ignored/.test(msg)) return { error: msg, code: "not-ignored" };

@@ -4,7 +4,7 @@ code, pre, td, input, textarea, .meta, .phrase { user-select: text; -webkit-user
 .status { margin: 0; color: var(--muted); font-size: .85rem; display: flex; align-items: center; gap: 8px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
 .dot.active { background: var(--accent); }
-.dot.revoked, .dot.unknown, .dot.no-keys, .dot.error { background: var(--danger); }
+.dot.revoked, .dot.unknown, .dot.no-keys, .dot.key-changed, .dot.error { background: var(--danger); }
 .banner:empty { display: none; }
 .banner { display: flex; justify-content: center; align-items: center; gap: 12px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--accent); }
 h2 { font-size: 1.15rem; margin: 0 0 10px; }
@@ -235,7 +235,6 @@ dialog p { white-space: pre-line; }
   .switch { gap:12px; }
   .options { padding-inline:16px; }
   .tabs button,.tabs button.tour { font-size:11px; overflow-wrap:anywhere; }
-  .toast { max-width:94%; width:max-content; overflow-wrap:anywhere; z-index:6; }
 }
 @media(max-width:540px) {
   .tabs { grid-template-columns:repeat(3,1fr); }
