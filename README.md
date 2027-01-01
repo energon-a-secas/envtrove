@@ -1,6 +1,6 @@
 # envtrove
 
-[Desktop walkthrough](https://energon-a-secas.github.io/envtrove/#walkthrough) ·
+[Desktop walkthrough](https://envtrove.neorgon.org/#walkthrough) ·
 [Download for macOS or Windows](https://github.com/energon-a-secas/envtrove/releases/tag/v0.2.0-rc.4) ·
 [Vault dashboard](https://energon-a-secas.github.io/envtrove/dashboard/)
 
@@ -195,6 +195,21 @@ steps:
   save is gone, and so are the history and all of the project's tokens.
 - The vault's backend must be as new as this feature: run `npx convex deploy` from an up-to-date
   checkout first.
+
+## Website
+
+The [public guide](https://envtrove.neorgon.org/) includes the walkthrough, an
+[interactive example](https://envtrove.neorgon.org/#example) and downloads.
+The Pages workflow publishes the guide and vault dashboard together. The Cloudflare
+Worker serves only the guide and its public assets from that build. Changes to the
+guide go live through Pages. For changes to the domain routing itself, test with
+`npm test -- test/site.test.ts` and deploy the Worker with `npx wrangler@4 deploy`.
+
+Old Pages links to the guide keep their query and fragment, including the selected
+walkthrough step. Without JavaScript the original static guide remains readable.
+Keep the dashboard on its original GitHub Pages origin. Browser enrollments live
+there, and self-hosted vaults may allow only that origin. The new site's
+`/dashboard/` link takes visitors there without copying browser storage.
 
 ## Dashboard
 

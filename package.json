@@ -7,7 +7,7 @@
     "type": "git",
     "url": "git+https://github.com/energon-a-secas/envtrove.git"
   },
-  "homepage": "https://github.com/energon-a-secas/envtrove#readme",
+  "homepage": "https://envtrove.neorgon.org/",
   "keywords": [
     "dotenv",
     "env",

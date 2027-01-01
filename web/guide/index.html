@@ -8,6 +8,10 @@
   <title>Envtrove · Manage .env files across projects</title>
   <meta name="description" content="Find environment files, organize shared settings in an encrypted local library and preview changes before syncing. Free and open source for macOS and Windows.">
   <meta name="theme-color" content="#0b0a12">
+  <link rel="canonical" href="https://envtrove.neorgon.org/">
+  <meta property="og:url" content="https://envtrove.neorgon.org/">
+  <meta property="og:title" content="Envtrove · Manage .env files across projects">
+  <meta property="og:description" content="Keep shared settings in an encrypted local library and preview changes before syncing.">
   <link rel="icon" href="mark.svg">
   <link rel="stylesheet" href="family/frame.css">
   <script defer src="family/frame.js"></script>
@@ -27,7 +31,7 @@
         <a href="#download"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span>Downloads</span></a>
         <a href="#faq"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20"/></svg><span>Questions</span></a>
         <div class="group" aria-hidden="true"></div>
-        <a href="dashboard/"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg><span>Vault dashboard</span></a>
+        <a href="dashboard/"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg><span>Vault dashboard ↗</span></a>
         <a href="https://github.com/energon-a-secas/envtrove/security/policy"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 21 6V11Q21 18 12 22Q3 18 3 11V6ZM8 12 11 15 16 9"/></svg><span>Security</span><span aria-hidden="true" class="out">↗</span></a>
         <a href="https://github.com/energon-a-secas/envtrove#readme"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20"/></svg><span>Documentation</span><span aria-hidden="true" class="out">↗</span></a>
         <a href="https://neorgon.org/"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg><span>neorgon.org</span><span aria-hidden="true" class="out">↗</span></a>
@@ -106,6 +110,7 @@
       <h2>Good to know</h2>
       <div>
         <details><summary>Where are my credentials stored?</summary><p>The local library encrypts the YAML payload, including names and destinations. The desktop app remembers the library path and keeps a separate local scan index of names and paths. Your original files and synced dotenv files remain readable on disk. Keep them out of Git.</p></details>
+        <details id="vault-health"><summary>How can I check my vault?</summary><p>Open <code>/v1/health</code> on your vault’s Convex site. A working endpoint returns <code>{"ok":true,"service":"envtrove"}</code>. This checks that the service answers. It does not read your values or test a sync.</p></details>
         <details><summary>Can I use Envtrove without an account?</summary><p>Yes. Files and Local library work offline. The optional <a href="dashboard/">vault dashboard</a> connects to a <a href="https://github.com/energon-a-secas/envtrove#readme">Convex deployment you control</a>. The browser dashboard cannot open your local library.</p></details>
         <details><summary>Will sync overwrite my existing .env?</summary><p>Local library sync only creates a Git-ignored file or refreshes an unedited file it generated for that project. It stops if you edited the output. Choose a new filename and review changes before confirming. The separate vault Pull action writes an entire environment.</p></details>
         <details><summary>How do I find reused credentials?</summary><p>Open <strong>Value comparison</strong> in the library to see which entries share a value. Common settings can repeat intentionally. For a check before importing, open <strong>Files → Scan options &amp; saved paths → Check issues</strong>.</p></details>

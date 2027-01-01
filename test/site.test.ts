@@ -45,3 +45,10 @@ test("an unexpected redirect from Pages cannot send a visitor in a loop", async 
   vi.stubGlobal("fetch", async () => Response.redirect(home));
   expect((await visit("/")).status).toBe(502);
 });
+
+test("the guide's public vault health check works before enrollment", async () => {
+  const { backend } = await import("./helpers");
+  const response = await backend().t.fetch("/v1/health");
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ ok: true, service: "envtrove" });
+});
