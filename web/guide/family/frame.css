@@ -1,0 +1,88 @@
+/* Neorgon product frame. All assets are local so the page can ship independently. */
+@font-face { font-family: Jost; font-weight: 300 500; font-display: swap; src: url(jost-latin.woff2) format("woff2"); }
+:root {
+  --rail:#07060c; --night:#0b0a12; --pane:#13111d; --dusk:#221f2e;
+  --ink:#f3f0fa; --ink-2:#c9c4d6; --ink-3:#a59fbc; --read:#dcd8e6;
+  --divider:rgba(232,222,255,.16); --magenta:#e326e4; --glow:#f2a6f3; --violet:#7b3cf0;
+  --display:Jost,"Avenir Next",sans-serif;
+  --ui:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --content:min(920px, 100% - clamp(40px, 10vw, 120px));
+  --accent:#8fd3b4;
+  color-scheme:dark;
+}
+* { box-sizing:border-box }
+html { background:var(--night); scroll-padding-top:22px; scroll-behavior:auto }
+body { margin:0; background:var(--night); color:var(--ink); font:400 16px/1.55 var(--ui); -webkit-font-smoothing:antialiased }
+[hidden] { display:none !important }
+::selection { color:white; background:#77237e }
+body :focus-visible { outline:2px solid var(--glow); outline-offset:3px }
+body [tabindex="-1"]:focus { outline:none }
+body .skip { position:absolute; left:12px; top:12px; z-index:20; padding:12px; color:white; background:var(--dusk); transform:translateY(-160%) }
+body .skip:focus { transform:none }
+.workbench { display:grid; grid-template-columns:232px minmax(0,1fr); min-height:100svh }
+.rail { display:flex; flex-direction:column; position:sticky; top:0; height:100vh; height:100dvh; overflow:auto; padding:24px 16px; background:var(--rail); border-right:1px solid #201d29 }
+.rail a, .mast a, .service a { color:var(--ink-2); text-decoration:none; transition:background-color .15s,color .15s }
+.rail .identity { display:flex; gap:8px; align-items:center; color:var(--ink); font:500 24px/1.04 var(--display); letter-spacing:-.025em }
+.identity img { width:43px; height:43px }
+.identity small { display:block; margin-top:5px; font:400 13px/1.25 var(--ui); color:var(--ink-3); letter-spacing:0 }
+.rail nav { display:flex; flex-direction:column; flex:1; gap:4px; margin-top:36px }
+.rail nav a { display:flex; align-items:center; gap:12px; padding:0 13px; border-radius:5px; min-height:46px; font:500 15px/1.3 var(--ui) }
+.rail nav a[aria-current] { color:var(--glow); background:#27132c }
+.rail nav a:hover { background:var(--dusk); color:white }
+.rail .group { margin-top:20px; border-top:1px solid #25222e; padding-top:20px }
+.rail nav a:last-child { margin-top:auto }
+.rail .out { margin-left:auto; color:var(--ink-3) }
+.rail .menu { display:none }
+.rail svg, .mast svg { flex:none; width:19px; height:19px; fill:none; stroke:currentColor; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.7 }
+.workspace { min-width:0; display:flex; flex-direction:column }
+.workspace::before { content:""; height:1px; background:linear-gradient(90deg,transparent,var(--magenta) 36%,var(--violet) 70%,transparent) }
+.workspace main { flex:1; min-width:0 }
+.workspace .wrap, .mast, .service > div { width:var(--content); margin-inline:auto; padding-inline:0; max-width:920px }
+.mast { display:grid; align-items:center; grid-template-columns:57% 43%; padding:54px 0 42px }
+.mast > div:first-child { z-index:1 }
+.mast h1 { margin:0; color:var(--ink); text-align:left; font:400 clamp(44px,4.65vw,66px)/1.035 var(--display); letter-spacing:-.028em; text-wrap:balance }
+.mast p.introduction { max-width:44ch; margin:20px 0 0; color:var(--ink-2); font:400 18px/1.55 var(--ui); text-wrap:pretty }
+.mast .actions { margin-top:24px; display:flex; gap:4px 20px; flex-wrap:wrap; align-items:center }
+.mast .actions a { font:500 15px/1.35 var(--ui); display:inline-flex; align-items:center; gap:9px; min-height:46px }
+.mast .actions a:first-child { padding:0 18px; font-weight:600; border-radius:4px; color:var(--ink); border:1px solid color-mix(in srgb,var(--accent) 60%,transparent); background:color-mix(in srgb,var(--accent) 22%,transparent) }
+.mast .actions a:first-child:hover { background:color-mix(in srgb,var(--accent) 32%,transparent) }
+.mast .actions a + a::after { content:"›"; font-size:20px }
+.mast .actions a + a:hover, .service a:hover { color:white; text-decoration:underline; text-underline-offset:4px }
+.module-art { width:100%; height:auto; display:block; aspect-ratio:440/340; object-fit:contain }
+.service { margin:0; padding:0; color:var(--ink-3); background:var(--rail); border-top:1px solid #24212d; font:400 13px/1.5 var(--ui) }
+.service > div { display:flex; flex-wrap:wrap; gap:0 18px; align-items:center; padding-block:8px }
+.service a, .service span { display:inline-flex; align-items:center; min-height:44px }
+.service span:first-child::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--magenta); margin-right:9px }
+.service span:last-child { margin-left:auto }
+@media (max-width:1060px) {
+  :root { --content:calc(100% - 64px) }
+  .mast { grid-template-columns:60% 40% }
+  .mast h1 { font-size:clamp(40px,4.9vw,52px) }
+  .mast p.introduction { font-size:17px }
+  .service span:last-child { margin-left:0 }
+}
+@media (max-width:760px) {
+  :root { --content:calc(100% - 40px) }
+  .workbench { display:block }
+  .rail { position:static; height:auto; padding:0 18px; flex-direction:row; align-items:center; justify-content:space-between; flex-wrap:wrap; min-height:60px; border:0 }
+  .rail .identity { font-size:22px; min-height:60px }
+  .identity img { width:32px; height:32px }
+  .identity small { display:none }
+  .rail .menu { display:block; padding:0; border:0; margin:0 }
+  .menu summary { display:grid; place-items:center; min-height:44px; width:44px; padding:0; border-radius:6px; background:transparent; border:1px solid var(--divider); color:var(--ink); cursor:pointer; list-style:none }
+  .menu summary::-webkit-details-marker, .menu summary::after, .menu summary::before { display:none }
+  .menu[open] summary { background:var(--dusk); color:var(--glow) }
+  .menu:not([open]) + nav { display:none }
+  .rail nav { flex:1 0 100%; margin:0 0 14px }
+  .rail .group { margin-top:6px; padding-top:6px }
+  .mast { padding:32px 0 22px; grid-template-columns:1fr }
+  .mast h1 { font-size:clamp(39px,10.9vw,52px) }
+  .mast p.introduction { margin-top:14px; font-size:16px }
+  .mast .actions { margin-top:20px; justify-content:center; gap:0 }
+  .mast .actions a:first-child { width:100%; justify-content:center; min-height:48px }
+  .mast .actions a + a { padding:0 8px }
+  .module-art { width:min(100%,300px); height:180px; margin:4px auto }
+  .service > div { padding-block:14px }
+  .service span { min-height:28px; width:100% }
+}
+@media (prefers-reduced-motion:reduce) { *, *::before, *::after { transition:none !important; animation:none !important; scroll-behavior:auto !important } }

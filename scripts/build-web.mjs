@@ -11,6 +11,11 @@ fs.mkdirSync(`${out}/screens`, { recursive: true });
 for (const file of ["index.html", "guide.js", "guide.css", "mark.svg"]) {
   fs.copyFileSync(`web/guide/${file}`, `${out}/${file}`);
 }
+// Keep product assets in the public guide, outside the vault dashboard.
+fs.mkdirSync(`${out}/family`, { recursive: true });
+for (const file of ["product.svg", "module.svg", "frame.js", "frame.css", "jost-latin.woff2", "Jost-OFL.txt"]) {
+  fs.copyFileSync(`web/guide/family/${file}`, `${out}/family/${file}`);
+}
 // Copy only the demo screenshots referenced by the tour. Missing steps fail the build.
 const tour = fs.readFileSync(`${out}/index.html`, "utf8");
 const steps = [...tour.matchAll(/<button aria-expanded="(?:true|false)" aria-controls="([a-z]+)"/g)];

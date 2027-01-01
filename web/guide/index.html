@@ -4,56 +4,58 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Envtrove · Manage .env files across projects</title>
   <meta name="description" content="Find environment files, organize shared settings in an encrypted local library and preview changes before syncing. Free and open source for macOS and Windows.">
-  <meta name="theme-color" content="#f6faf7">
+  <meta name="theme-color" content="#0b0a12">
   <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="family/frame.css">
+  <script defer src="family/frame.js"></script>
   <link rel="stylesheet" href="guide.css">
   <script defer src="guide.js"></script>
 </head>
 <body>
-  <a class="skip" href="#walkthrough">Skip to walkthrough</a>
-  <header>
-    <nav class="wrap" aria-label="Main">
-      <a class="brand" href="./"><img src="mark.svg" alt="" width="32" height="32">Envtrove</a>
-      <button id="menu-toggle" aria-expanded="false" aria-controls="site-links" aria-label="Navigation menu"><span></span></button>
-      <div id="site-links">
-      <a class="optional" href="#walkthrough">Walkthrough</a>
-      <a class="optional" href="#example">Try an example</a>
-      <a class="optional" href="#download">Download</a>
-      <a class="optional" href="#faq">FAQ</a>
-      <a class="repo" href="https://github.com/energon-a-secas/envtrove">GitHub <span aria-hidden="true">↗</span></a>
-      </div>
-      <a class="outline" href="dashboard/"><span class="wide-label">Vault </span>Dashboard <span aria-hidden="true">→</span></a>
-    </nav>
-  </header>
-  <main>
-    <section class="hero">
-      <div class="wires left" aria-hidden="true"><code>.env.local</code><code>.env.dev</code></div>
-      <div class="wires right" aria-hidden="true"><code>.env.prod</code><code>.env.test</code></div>
-      <div class="intro">
-        <a class="release" href="https://github.com/energon-a-secas/envtrove/releases/tag/v0.2.0-rc.4"><i></i> v0.2.0-rc.4 <span>Release candidate ↗</span></a>
-        <h1>Your <code>.env</code> files, in sync.</h1>
-        <p>Find credentials across projects, share defaults in an encrypted local library and review every change before you write it.</p>
-        <div class="cta">
-          <a class="primary" href="#download"><svg width="19" height="19" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download Envtrove</a>
-          <a class="outline" href="#walkthrough">Take the tour <span aria-hidden="true">↓</span></a>
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="workbench">
+    <aside class="rail">
+      <a class="identity" href="#top"><img src="family/product.svg" width="43" height="43" alt=""><span>Envtrove<small>a Neorgon app</small></span></a>
+      <details class="menu"><summary aria-label="Menu" aria-controls="sections"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6H21M3 12H21M3 18H16"/></svg></summary></details>
+      <nav id="sections" aria-label="Sections">
+        <a href="#top" aria-current="location"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10 12 3 21 10V21H15V14H9V21H3Z"/></svg><span>Overview</span></a>
+        <a href="#walkthrough"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3 20 12 6 21Z"/></svg><span>Walkthrough</span></a>
+        <a href="#example"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3H15M10 3V10L4 19Q3 21 6 21H18Q21 21 20 19L14 10V3M7 15H17"/></svg><span>Try an example</span></a>
+        <a href="#download"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span>Downloads</span></a>
+        <a href="#faq"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20"/></svg><span>Questions</span></a>
+        <div class="group" aria-hidden="true"></div>
+        <a href="dashboard/"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg><span>Vault dashboard</span></a>
+        <a href="https://github.com/energon-a-secas/envtrove/security/policy"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 21 6V11Q21 18 12 22Q3 18 3 11V6ZM8 12 11 15 16 9"/></svg><span>Security</span><span aria-hidden="true" class="out">↗</span></a>
+        <a href="https://github.com/energon-a-secas/envtrove#readme"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20"/></svg><span>Documentation</span><span aria-hidden="true" class="out">↗</span></a>
+        <a href="https://neorgon.org/"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg><span>neorgon.org</span><span aria-hidden="true" class="out">↗</span></a>
+      </nav>
+    </aside>
+    <div class="workspace">
+      <main id="main" tabindex="-1">
+    <section class="mast" id="top" aria-labelledby="headline">
+      <div>
+        <h1 id="headline">Keep your .env files in sync.</h1>
+        <p class="introduction">Find settings across projects, store them in an encrypted local library and preview each change before writing a file.</p>
+        <div class="actions">
+          <a href="#download"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download Envtrove</a>
+          <a href="#walkthrough">Take the tour</a>
         </div>
-        <small>Free &amp; open source &nbsp;·&nbsp; macOS and Windows</small>
       </div>
+      <img class="module-art" src="family/module.svg" alt="" width="440" height="340">
     </section>
-
-    <section id="walkthrough" class="wrap" aria-label="Desktop walkthrough">
+    <section id="walkthrough" class="wrap" aria-labelledby="walkthrough-title">
+      <div class="section-head"><h2 id="walkthrough-title">Sync your first project</h2><a href="#example">Try a sample setting ›</a></div>
       <div class="frame">
-        <div class="bar"><i></i><i></i><i></i><span>Envtrove</span><button id="expand" aria-label="Enlarge screenshot" title="Enlarge screenshot">⛶</button></div>
+        <div class="bar"><i></i><i></i><i></i><span>Envtrove</span><button hidden id="expand" aria-label="Enlarge screenshot" title="Enlarge screenshot">⛶</button></div>
         <button id="screen" aria-label="Enlarge the current desktop screenshot">
-          <img id="picture" src="screens/scan.png" width="1680" height="1343" alt="File discovery with three projects and two hidden template or default files">
+          <img loading="lazy" id="picture" src="screens/scan.png" width="1680" height="1343" alt="File discovery with three projects and two hidden template or default files">
         </button>
       </div>
       <div class="steps">
         <p class="eyebrow">Desktop walkthrough</p>
-        <h2>Sync your first project</h2>
         <ol>
           <li><button aria-expanded="true" aria-controls="scan"><b>01</b>Find your files</button>
             <div id="scan"><p>In <strong>Files</strong>, browse to your projects folder and click <strong>Scan files</strong>. Templates and defaults start hidden. Choose <strong>Add locally</strong> beside a file you own.</p></div></li>
@@ -66,7 +68,7 @@
           <li><button aria-expanded="false" aria-controls="sync"><b>05</b>Preview and sync</button>
             <div id="sync"><p>Select <strong>Sync to folder</strong>. Choose a fresh Git-ignored filename like <code>.env.local</code>. Review the names, then confirm <strong>Write file</strong> to save plaintext for your project.</p></div></li>
         </ol>
-        <div class="controls">
+        <div class="controls" hidden>
           <button id="back" aria-label="Previous step">←</button><span id="progress" aria-live="polite">1 of 5</span><button id="next">Next step →</button>
         </div>
       </div>
@@ -89,9 +91,10 @@
     </section>
     <section id="download">
       <div class="wrap downloads">
-        <div><p class="eyebrow">Download · v0.2.0-rc.4</p><h2>Start with one folder.</h2>
+        <div><p class="eyebrow">Release candidate · v0.2.0-rc.4</p><h2>Start with one folder.</h2>
         <p>The desktop app works offline with a local library. Add a self-hosted vault when you want to share credentials across machines.</p>
-        <a href="https://github.com/energon-a-secas/envtrove/releases/tag/v0.2.0-rc.4">Release notes and installation help ↗</a></div>
+        <a href="https://github.com/energon-a-secas/envtrove/releases/tag/v0.2.0-rc.4">Release notes and installation help ↗</a>
+        <br><a href="https://github.com/energon-a-secas/envtrove/blob/main/CODE_SIGNING_POLICY.md">Code signing policy ↗</a></div>
         <div class="packages">
           <a href="https://github.com/energon-a-secas/envtrove/releases/download/v0.2.0-rc.4/Envtrove-macos-universal.dmg"><span>Download for macOS<small>macOS 11+ · Apple Silicon &amp; Intel · DMG</small></span>↓</a>
           <a href="https://github.com/energon-a-secas/envtrove/releases/download/v0.2.0-rc.4/Envtrove-windows-x64-setup.exe"><span>Download for Windows<small>Windows 10 or 11 · x64 · EXE</small></span>↓</a>
@@ -110,6 +113,15 @@
       </div>
     </section>
   </main>
-  <footer class="wrap"><a class="brand" href="./"><img src="mark.svg" alt="" width="24" height="24">Envtrove</a><a href="https://github.com/energon-a-secas/envtrove#readme">Docs</a><a href="https://github.com/energon-a-secas/envtrove/security/policy">Security</a><a href="https://github.com/energon-a-secas/envtrove/blob/main/CODE_SIGNING_POLICY.md">Code signing policy</a><a href="https://github.com/energon-a-secas/envtrove/issues">Issues</a></footer>
+  <footer class="service">
+    <div>
+      <span>Desktop preview · v0.2.0-rc.4</span>
+      <a href="https://github.com/energon-a-secas/envtrove">Source ↗</a>
+      <a href="https://github.com/energon-a-secas/envtrove/issues">Report a problem ↗</a>
+      <span>A maintainer answers within seven days.</span>
+    </div>
+  </footer>
+  </div>
+  </div>
 </body>
 </html>
