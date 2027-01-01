@@ -18,10 +18,17 @@
   })).filter(item => item.section);
   let selected;
   function current() {
-    const y = Math.min(180, innerHeight / 3);
+    // Several links can land at the same scroll position near the footer.
+    // Honor the selected link there, even when the scroll position did not change.
+    const atEnd = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 1;
+    const y = atEnd ? innerHeight : Math.min(180, innerHeight / 3);
     let active = items[0];
     for (const item of items) {
-      if (!item.section.hidden && item.section.getBoundingClientRect().top <= y) active = item;
+      if (item.section.hidden) continue;
+      const top = item.section.getBoundingClientRect().top;
+      if (top > y) continue;
+      active = item;
+      if (atEnd && top >= 0 && item.link.hash === location.hash) break;
     }
     if (selected === active) return;
     selected = active;
@@ -31,6 +38,7 @@
     }
   }
   window.addEventListener("scroll", current, { passive: true });
+  window.addEventListener("hashchange", current);
   window.addEventListener("resize", current);
   current();
 })();
