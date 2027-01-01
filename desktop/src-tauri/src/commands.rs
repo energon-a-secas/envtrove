@@ -201,7 +201,7 @@ pub fn app_info(app: AppHandle) -> AppInfo {
 #[tauri::command]
 pub fn open_link(app: AppHandle, which: String) -> Result<(), BridgeError> {
     let url = match which.as_str() {
-        "tour" => "https://energon-a-secas.github.io/envtrove/#walkthrough",
+        "tour" => "https://envtrove.neorgon.org/#walkthrough",
         "docs" => "https://github.com/energon-a-secas/envtrove#readme",
         "security" => "https://github.com/energon-a-secas/envtrove#security-model",
         "releases" => "https://github.com/energon-a-secas/envtrove/releases",

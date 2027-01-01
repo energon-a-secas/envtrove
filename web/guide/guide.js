@@ -1,3 +1,10 @@
+// Keep bookmarks and links in older desktop builds working. Only the guide
+// moves. The vault dashboard and self-hosted copies keep their own origins.
+if (location.origin === "https://energon-a-secas.github.io" &&
+    ["/envtrove", "/envtrove/", "/envtrove/index.html"].includes(location.pathname)) {
+  location.replace("https://envtrove.neorgon.org/" + location.search + location.hash);
+}
+
 const steps = [...document.querySelectorAll(".steps li button")];
 const descriptions = [
   "File discovery showing three projects with examples and defaults hidden",
