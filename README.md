@@ -217,6 +217,12 @@ The [vault dashboard](https://energon-a-secas.github.io/envtrove/dashboard/) sho
 machine's view, searches every `.env` the CLI has indexed, reveals, edits and restores values,
 deletes projects, and approves or revokes devices. It decrypts in the browser; the vault still sees only ciphertext.
 
+In **Search**, choose one machine or search all shared indexes. Example and default files
+start hidden. Use the two checkboxes to include them. In **Projects**, select a project
+with at least two environments and choose **Compare environments**. Pick a second environment
+and click **Compare** to see names unique to either side, matching values and differences.
+The report displays names only. Run it again after an edit to refresh the snapshot.
+
 The browser is a device like any other: it makes its own keys (kept in this browser's
 IndexedDB, so anyone who can read the profile can copy them; see Clerk below), asks to enroll, and is approved with `envtrove approve <code>` or the recovery
 phrase. It locks after 10 minutes idle, or 2 minutes after the tab is hidden.
@@ -301,6 +307,8 @@ operation names, outcomes and timings, never a value.
 3. Open **Value comparison** to see identical nonempty values, including ones stored under
    different names. A second list shows names with different values in one category and
    environment. An intentional override can appear here. Neither list displays the values.
+   In the current source build, choose an entry to open its profile with the name filter
+   filled in. The source filter separates project entries from inherited defaults.
 4. Use **Sync to folder** and preview the changes before writing. Sync writes plaintext
    to a Git-ignored file such as `.env.local` with owner-only permissions. Pick a fresh
    filename for the first sync. Envtrove refuses manual files, edited outputs and symlinks.

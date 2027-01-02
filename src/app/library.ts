@@ -9,7 +9,7 @@ import * as c from "../core/crypto.js";
 import { parseDotenv, serializeDotenv } from "../core/dotenv.js";
 import { expandPath } from "../core/paths.js";
 import { isTemplate } from "../scan/templates.js";
-import type { LibraryView, Profile } from "./library-types.js";
+import { profileLabel as label, entryLabel, scopedLabel, type LibraryView, type Profile } from "./library-types.js";
 
 type Args = Record<string, unknown>;
 type Group = Profile & { lastSync?: string; destination?: { dir: string; file: string }; entries: [string, string][] };
@@ -17,7 +17,6 @@ const format = "envtrove-local-v1";
 const maxBytes = 16 * 1024 * 1024;
 const revision = (s: string) => createHash("sha256").update(s).digest("hex");
 const same = (a: Profile, b: Profile) => a.category === b.category && a.env === b.env;
-const label = (p: Profile) => [p.category, p.env, p.project || "(defaults)"].join("/");
 const defaults = (groups: Group[], p: Profile) => new Map(groups.find(g => !g.project && same(g, p))?.entries);
 
 function effective(groups: Group[], group: Group) {
@@ -35,10 +34,10 @@ function summary(groups: Group[], rev: string): LibraryView {
   const profiles = groups.map(g => {
     for (const [name, value] of g.entries) {
       if (!value) continue;
-      const ref = label(g) + " · " + name;
+      const ref = entryLabel(g, name);
       if (!values.has(value)) values.set(value, []);
       values.get(value)!.push(ref);
-      const scoped = g.category + "/" + g.env + " · " + name;
+      const scoped = scopedLabel(g, name);
       if (!names.has(scoped)) names.set(scoped, new Set());
       names.get(scoped)!.add(value);
     }

@@ -143,3 +143,39 @@ menu { display: flex; justify-content: flex-end; padding: 0; }
   .records td:first-child { font-weight:600; }
   .records td > * { min-width:0; }
 }
+
+.dashboard .envs { display:flex; flex-wrap:wrap; gap:6px; }
+.dashboard .envs button { margin:0; max-width:100%; overflow-wrap:anywhere; }
+.dashboard .envs [aria-pressed=true],.diff-filters button[aria-pressed=true] {
+  background:var(--wash); border-color:var(--accent); color:var(--accent);
+}
+.compare-tool { margin-top:12px; }
+.comparison { margin:8px 0 20px; padding:16px; border-radius:12px; background:var(--bg); border:1px solid var(--line); }
+.comparison .tools { align-items:end; margin:0; }
+.comparison label { margin:0; min-width:0; flex:1 1 140px; }
+.inventory-search select,.comparison select { font:inherit; font-size:16px; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:9px; width:100%; min-width:0; min-height:44px; }
+.comparison .hint { margin:12px 0; font-size:14px; }
+.diff-filters { display:flex; flex-wrap:wrap; gap:6px; }
+.diff-filters button { margin:0; overflow-wrap:anywhere; max-width:100%; }
+.diff-filters button:disabled { color:var(--muted); cursor:default; }
+.diff-list { list-style:none; margin:12px 0 0; padding:0; max-height:260px; overflow:auto; }
+.diff-list li { padding:9px; border-top:1px solid var(--line); font-size:14px; }
+@media(max-width:560px) {
+  .comparison { padding:12px; }
+  .diff-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .compare-tool > button { width:100%; margin:0; }
+}
+
+.inventory-search .tools select { width:auto; max-width:100%; flex:0 1 240px; }
+.inventory-search .include,.inventory-search .include label,.pager { display:flex; align-items:center; flex-wrap:wrap; }
+.inventory-search .include { gap:4px 22px; }
+.inventory-search .include label { cursor:pointer; margin:0; min-height:42px; gap:9px; }
+.inventory-search input[type=checkbox] { margin:0; width:18px; height:18px; accent-color:var(--accent); }
+.inventory-search .results { overflow-wrap:anywhere; }
+.pager { justify-content:space-between; gap:6px; font-size:13px; }
+.pager button { margin:0; }
+.pager button:disabled { opacity:.55; cursor:default; }
+@media(max-width:560px) {
+  .inventory-search .tools select { flex:1 1 100%; }
+  .inventory-search .include { gap:0 12px; }
+}

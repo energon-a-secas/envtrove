@@ -95,6 +95,45 @@ describe("the dashboard's screens", () => {
     return { v, tab };
   };
 
+  it("keeps template and default paths out of dashboard searches until included", async () => {
+    const { v, tab } = await enrolled();
+    const items = ["/shop/.env", "C:\\blog\\.env.example", "/shop/.env.defaults"].map(path => ({ path, names: ["TOKEN"] }));
+    await v.mac.api.post("/v1/inventory", { data: JSON.stringify({ version: 2, files: { items, scannedAt: Date.now() } }) });
+    tab.go("search");
+    await tab.shows("2 hidden by filters");
+    const field = tab.body.querySelector("input")!;
+    field.value = "TOKEN";
+    field.dispatchEvent(new Event("input"));
+    expect(tab.text).toContain("1 match · 1 file");
+    expect(tab.text).not.toContain(".env.example");
+    tab.tick("Include examples");
+    expect(tab.text).toContain(".env.example");
+    expect(tab.text).not.toContain(".env.defaults");
+    tab.tick("Include defaults");
+    expect(tab.text).toContain("3 matches · 3 files");
+  });
+
+  it("compares project environments without rendering credentials and clears the result on lock", async () => {
+    const { v, tab } = await enrolled();
+    const { project } = await v.mac.ensureProject("shop", "api");
+    await v.mac.write(project, "dev", new Map([["LOCAL_ONLY", "private-one"], ["TOKEN", "private-two"], ["SHARED", "private-three"]]));
+    await v.mac.write(project, "prod", new Map([["PROD_ONLY", "private-four"], ["TOKEN", "private-five"], ["SHARED", "private-three"]]));
+    tab.go("projects");
+    await tab.shows("shop/api");
+    tab.press("shop/api");
+    await tab.shows("Compare environments");
+    tab.press("Compare environments");
+    tab.press("Compare");
+    await tab.shows("Different (1)");
+    for (const label of ["Only in dev (1)", "Only in prod (1)", "Different (1)", "Same (1)"]) {
+      tab.press(label);
+      expect(tab.text).not.toContain("private-");
+    }
+    tab.press("Lock");
+    expect(tab.text).not.toContain("SHARED");
+    expect(tab.text).not.toContain("Compare");
+  });
+
   it("keeps the enrollment when a tab leaves for another address, mistyped or not, and comes back", async () => {
     const { v, tab: a } = await enrolled();
     vaults.delete(URL_); // the vault does not answer for a moment, which is when "Change vault" shows

@@ -1,5 +1,5 @@
 import { Folder, FolderOpen, KeyRound, LockKeyhole, Plus, RefreshCw, ShieldCheck } from "lucide";
-import type { LibraryView, Profile } from "../../src/app/library-types";
+import { entryLabel, scopedLabel, type LibraryView, type Profile } from "../../src/app/library-types";
 import { isTemplate } from "../../src/scan/templates";
 import { NAME_RE, SLUG_RE } from "../../convex/lib/protocol";
 import { api, type IndexedFile } from "./api";
@@ -217,7 +217,9 @@ export function libraryView(discover: () => void, pending?: string) {
     const picker = h("select", { "aria-label": "Project or category defaults" },
       ...groups.map(g => h("option", { selected: selected === profileName(g) }, profileName(g) + (g.pending ? " · Changes pending" : ""))));
     const content = h("div");
-    const update = () => {
+    const repeated = new Set(view.reused.flat());
+    const conflicts = new Set(view.conflicts);
+    const update = (focusName = "") => {
       const p = groups[picker.selectedIndex];
       if (!p) {
         content.replaceChildren(h("div", { class: "blank" }, icon(KeyRound, 24), h("h3", {}, "Start with a project or shared defaults"),
@@ -225,21 +227,45 @@ export function libraryView(discover: () => void, pending?: string) {
         return;
       }
       const defaults = { ...identity(p), project: "" };
-      const rows = [...p.names, ...p.inherited].map(name => {
-        const own = p.names.includes(name);
-        return [h("code", {}, name), category(name), !p.project ? "Default" : own ? "Project" : "Inherited",
-          h("div", { class: "actions" }, button(own ? "Update" : "Override", () => edit("set", p, undefined, name), "small"),
-            own ? button("Remove", b => void busy(b, async () => {
-              if (await confirmBox("Remove " + name + "?", p.project ? "Any matching category default will apply again." :
-                "Projects that inherit this default will lose it at their next sync.", "Remove", true)) await save("remove", p, { name });
-            }), "small danger") : null)];
-      });
+      const names = [...p.names, ...p.inherited];
+      const ownNames = new Set(p.names);
+      const filter = h("input", { type: "search", placeholder: "Filter this profile", "aria-label": "Filter this profile", autocomplete: "off", value: focusName });
+      const source = h("select", { "aria-label": "Variable source" },
+        h("option", { value: "" }, "All sources"),
+        h("option", { value: "own" }, p.project ? "Project only" : "Defaults only"),
+        ...(p.project ? [h("option", { value: "inherited" }, "Inherited only")] : []));
+      const list = h("div");
+      const draw = () => {
+        const query = filter.value.trim().toLowerCase();
+        const rows = names.filter(name => name.toLowerCase().includes(query) &&
+          (!source.value || ownNames.has(name) === (source.value === "own"))).map(name => {
+            const own = ownNames.has(name);
+            const entry = own ? p : defaults;
+            const variable = h("div", {}, h("code", {}, name),
+              repeated.has(entryLabel(entry, name)) ? h("span", { class: "tag" }, "Reused") : null,
+              conflicts.has(scopedLabel(p, name)) ? h("span", { class: "tag differs" }, "Varies") : null);
+            return [variable, category(name), !p.project ? "Default" : own ? "Project" : "Inherited",
+              h("div", { class: "actions" }, button(own ? "Update" : "Override", () => edit("set", p, undefined, name), "small"),
+                own ? button("Remove", b => void busy(b, async () => {
+                  if (await confirmBox("Remove " + name + "?", p.project ? "Any matching category default will apply again." :
+                    "Projects that inherit this default will lose it at their next sync.", "Remove", true)) await save("remove", p, { name });
+                }), "small danger") : null)];
+          });
+        list.replaceChildren(rows.length ? table(["Variable", "Type", "Source", ""], rows)
+          : h("p", { class: "empty" }, names.length ? "No matching variables." : "No variables yet."));
+      };
+      filter.oninput = source.onchange = draw;
+      draw();
       content.replaceChildren(h("div", { class: "row" }, button("Set variable", () => edit("set", p), "small"),
         ...(p.project ? [button("Set default", () => edit("set", defaults), "small"), decorated(RefreshCw, button("Sync to folder", () => sync(p)))] : [])),
         p.destination ? h("p", { class: "hint" }, "Last destination · ", h("code", {}, p.destination.dir, " / ", p.destination.file)) : "",
-        rows.length ? table(["Variable", "Type", "Source", ""], rows) : h("p", { class: "empty" }, "No variables yet."));
+        names.length ? h("div", { class: "row" }, filter, source) : "", list);
+      if (focusName) {
+        filter.focus({ preventScroll: true });
+        filter.scrollIntoView({ block: "center" });
+      }
     };
-    picker.onchange = update;
+    picker.onchange = () => update();
     update();
     const search = h("input", { type: "search", placeholder: "Find a variable or project across the library", "aria-label": "Search all profiles", autocomplete: "off" });
     const hits = h("div", { class: "library-hits", "aria-live": "polite" });
@@ -261,6 +287,38 @@ export function libraryView(discover: () => void, pending?: string) {
       });
       if (!hits.childElementCount) hits.append(h("p", { class: "empty" }, "No matching projects or variables."));
     };
+    function jump(index: number, name: string) {
+      picker.selectedIndex = index;
+      search.value = "";
+      hits.replaceChildren();
+      update(name);
+    }
+    const review = h("section", { class: "panel wide review" }, h("h2", {}, icon(ShieldCheck), " Value comparison"),
+      h("p", { class: "hint" }, "Reused means the same nonempty value appears more than once. Varies means a name has different values within a category and environment. Inherited entries count once."));
+    const entries = new Map<string, { index: number; name: string }>();
+    const scopes = new Map<string, { index: number; name: string }[]>();
+    groups.forEach((g, index) => {
+      for (const name of g.names) {
+        const ref = entryLabel(g, name);
+        const scope = scopedLabel(g, name);
+        if (repeated.has(ref)) entries.set(ref, { index, name });
+        if (conflicts.has(scope)) {
+          if (!scopes.has(scope)) scopes.set(scope, []);
+          scopes.get(scope)!.push({ index, name });
+        }
+      }
+    });
+    function links(label: string, items: { index: number; name: string }[]) {
+      return h("div", { class: "review-group" }, h("strong", {}, label),
+        ...items.map(({ index, name }) => button(profileName(groups[index]) + " · " + name, () => jump(index, name), "link")));
+    }
+    if (view.reused.length) review.append(h("details", {},
+      h("summary", {}, view.reused.length + (view.reused.length === 1 ? " repeated value group" : " repeated value groups")),
+      ...view.reused.map((refs, i) => links("Group " + (i + 1) + " · " + refs.length + " entries",
+        refs.flatMap(ref => entries.get(ref) ?? [])))));
+    if (conflicts.size) review.append(h("details", {}, h("summary", {}, "Names with different values · " + conflicts.size),
+      ...view.conflicts.map(scope => links(scope, scopes.get(scope) ?? []))));
+    if (!view.reused.length && !conflicts.size) review.append(h("p", { class: "empty" }, "No repeated values or differing names found."));
     const pendingSync = groups.filter(g => g.pending);
     root.replaceChildren(
       h("section", { class: "panel wide" }, h("div", { class: "between" },
@@ -270,12 +328,7 @@ export function libraryView(discover: () => void, pending?: string) {
       ...(pendingSync.length ? [h("section", { class: "panel wide" }, h("h2", {}, "Changes since last sync"),
         ...pendingSync.map(g => h("div", { class: "between" }, profileName(g), button("Review sync", () => sync(g), "small"))))] : []),
       h("section", { class: "panel wide" }, groups.length ? h("div", {}, search, hits, field("Category / Environment / Project", picker)) : null, content),
-      h("section", { class: "panel wide" }, h("h2", {}, icon(ShieldCheck), " Value comparison"),
-        h("p", { class: "hint" }, "Compares nonempty entries across this library. Inherited values count once. Common settings can repeat intentionally."),
-        h("details", {}, h("summary", {}, view.reused.length === 1 ? "1 repeated value group" : view.reused.length + " repeated value groups"),
-          ...view.reused.map(group => h("p", {}, group.join("  ·  ")))),
-        h("details", {}, h("summary", {}, (view.conflicts.length === 1 ? "1 name" : view.conflicts.length + " names") + " with different values in the same category and environment"),
-          ...view.conflicts.map(name => h("p", {}, name)))));
+      review);
   }
   login(!localStorage.getItem("libraryPath"));
   return root;

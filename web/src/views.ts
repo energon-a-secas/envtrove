@@ -1,6 +1,8 @@
+import { comparison } from "./compare";
 import { ApiError } from "../../src/core/api";
 import type { Session, Project } from "../../src/core/session";
 import { parseRemote } from "../../src/core/inventory";
+import { templateKind } from "../../src/scan/templates";
 import { searchIndex } from "../../src/scan/search";
 import { ago, h, table, toast } from "./dom";
 import { deviceCode, scopeLabel, type Scope } from "../../src/core/code";
@@ -39,18 +41,56 @@ export async function machinesView(s: Session): Promise<HTMLElement> {
 
 export async function searchView(s: Session): Promise<HTMLElement> {
   const rows = await s.api.get<Inv[]>("/v1/inventory");
+  const machines = rows.map(d => ({
+    device: d.device,
+    files: (parseRemote(d.data).files?.items ?? []).map(({ path, names }) => ({
+      path, names, kind: templateKind(path.split(/[\\/]/).pop()!),
+    })),
+  }));
   const results = h("div", { class: "results", "aria-live": "polite" });
-  const input = h("input", { type: "search", placeholder: "STRIPE*, /^aws_/i, token", "aria-label": "Variable name pattern", autofocus: true });
+  const input = h("input", { type: "search", placeholder: "Try TOKEN or AWS_*", "aria-label": "Variable name pattern", autocomplete: "off", spellcheck: "false" });
+  const device = h("select", { "aria-label": "Machine" }, h("option", { value: "" }, "All machines"),
+    ...machines.map((m, i) => h("option", { value: i }, m.device)));
+  const templates = h("input", { type: "checkbox" });
+  const defaults = h("input", { type: "checkbox" });
   const run = () => {
     const q = input.value.trim();
-    results.replaceChildren();
+    const selected = machines.filter((_, i) => !device.value || device.value === String(i));
+    const hits: { machine: string; name: string; file: string }[] = [];
+    let hidden = 0;
+    let total = 0;
+    for (const m of selected) {
+      const files = m.files.filter(f => f.kind === "template" ? templates.checked : f.kind === "default" ? defaults.checked : true);
+      hidden += m.files.length - files.length;
+      total += files.length;
+      if (q) for (const row of searchIndex(files, q)) hits.push({ machine: m.device, ...row });
+    }
+    const summary = (q ? hits.length + (hits.length === 1 ? " match · " : " matches · ") : "") +
+      total + (total === 1 ? " file" : " files") + (hidden ? " · " + hidden + " hidden by filters" : "");
+    results.replaceChildren(h("p", { class: "hint" }, summary));
+    if (!total && !hidden) return results.append(h("p", { class: "empty" }, "No file index yet. Scan files and share the inventory from a connected machine."));
     if (!q) return;
-    const hits: (Node | string)[][] = [];
-    for (const d of rows) for (const r of searchIndex((parseRemote(d.data).files?.items ?? []) as any, q)) hits.push([d.device, h("code", {}, r.name), r.file]);
-    results.append(hits.length ? table(["Machine", "Name", "File"], hits) : h("p", { class: "empty" }, "No matches."));
+    if (!hits.length) return results.append(h("p", { class: "empty" }, "No matching names. Check the spelling or include more files."));
+    const page = h("div");
+    function show(start: number) {
+      const end = Math.min(start + 50, hits.length);
+      page.replaceChildren(table(["Machine", "Name", "File"], hits.slice(start, end).map(r => [r.machine, h("code", {}, r.name), r.file])));
+      if (hits.length > 50) page.append(h("div", { class: "pager" },
+        h("button", { class: "small", disabled: start === 0, onClick: () => show(start - 50) }, "Previous"),
+        h("span", {}, (start + 1) + " to " + end + " of " + hits.length),
+        h("button", { class: "small", disabled: end === hits.length, onClick: () => show(end) }, "Next")));
+      if (page.isConnected) results.scrollIntoView({ block: "start" });
+    }
+    show(0);
+    results.append(page);
   };
   input.addEventListener("input", run);
-  return h("div", {}, h("p", { class: "hint" }, "Names only. Values never leave the machines' own files or the encrypted vault."), input, results);
+  for (const control of [device, templates, defaults]) control.addEventListener("change", run);
+  run();
+  return h("div", { class: "inventory-search" }, h("h2", {}, "Find a variable"),
+    h("p", { class: "hint" }, "Names only. Search the last file index shared by each machine."),
+    h("div", { class: "tools" }, input, device),
+    h("div", { class: "include" }, h("label", {}, templates, "Include examples"), h("label", {}, defaults, "Include defaults")), results);
 }
 
 /** Sent up from an open project once it is gone, so the list around it reloads. */
@@ -99,7 +139,7 @@ async function openProject(s: Session, p: Project, into: HTMLElement, env?: stri
 }
 
 function renderProject(s: Session, p: Project, into: HTMLElement, envs: string[], current: string, slots: Awaited<ReturnType<Session["read"]>>) {
-  const tabs = h("div", { class: "envs", role: "tablist" }, ...envs.map((e) => h("button", { type: "button", role: "tab", "aria-selected": String(e === current), onClick: () => openProject(s, p, into, e) }, e)));
+  const tabs = h("div", { class: "envs", role: "group", "aria-label": "Environment" }, ...envs.map((e) => h("button", { type: "button", "aria-pressed": String(e === current), onClick: () => openProject(s, p, into, e) }, e)));
   const rows = [...slots.values()]
     .filter((x) => x.value !== null)
     .sort((a, b) => a.name.localeCompare(b.name))
@@ -155,6 +195,7 @@ function renderProject(s: Session, p: Project, into: HTMLElement, envs: string[]
   };
   update();
   into.replaceChildren(h("h2", {}, p.workspace + "/" + p.name), tabs,
+    comparison(s, p, current, envs, () => rows.forEach(row => row.hide())),
     h("div", { class: "tools" }, filter, add), results, del);
 }
 
